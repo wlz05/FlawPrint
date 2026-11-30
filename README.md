@@ -422,6 +422,8 @@ An additional independently supplied `calibration` partition enables probability
 | `summary` | The same nodes; relation reconstructed from its diagonal and row sums | Current-query responsibilities over the reconstructed relation |
 | `uniform` | The same tokens and the complete relation matrix | Uniform responsibilities in the reference map |
 | `coupled` | Identical to uniform | Current-query responsibilities in the reference map |
+| `conditional` | Complete relation and its summary reconstruction | Full within-group odds with summary attention mass |
+| `mass` | Complete relation and its summary reconstruction | Summary within-group odds with full attention mass |
 
 Two matched comparisons isolate the core operation. `summary` versus `coupled` keeps the node summaries, current-query rule, and trainable parameter count while replacing the full relation with its minimum-norm reconstruction from the same diagonal and row sums. `uniform` versus `coupled` keeps the complete relation and ordinary content attention while changing only responsibilities in the reference map. The `unbiased` comparison additionally removes the potential.
 
@@ -437,6 +439,32 @@ Additional controls are `independent` (ranks only), `concat` (MLP over summary t
 The evaluation separates the reference source, retained pair information, and content-query responsibility. [MLCCD](https://arxiv.org/abs/2610.36569v1) studies task-conditioned semantic evidence selection, [SSPC](https://aclanthology.org/2026.emnlp-main.1279/) separates relation reliability from prediction reliance, and [MMFact](https://arxiv.org/abs/2610.34162v1) organizes compatible shared inputs. These studies inform the comparison design; the repository retains its existing dataset partitions.
 
 Related complete news models include [DAPT](https://doi.org/10.1145/3746027.3755192), [DAMMFND](https://github.com/luweihai/DAMMFND), [MMDFND](https://github.com/yutchina/MMDFND), and [TERN](https://www.mdpi.com/2076-3417/16/13/6759). [ReAlign](https://openaccess.thecvf.com/content/CVPR2026/papers/Huang_ReAlign_Generalizable_Image_Forgery_Detection_via_Reasoning-Aligned_Representation_CVPR_2026_paper.pdf) provides a learned image-forensics comparison. [Falsdo](https://www.ijcai.org/proceedings/2026/275) motivates artifact-matched Real/Control/Fake evaluation.
+
+### Pair Selection and Attention Mass
+
+The full pair potential can move attention toward trace keys even when its average bias is the same on trace and content keys. For a fixed query and head, let $w_g$ be group $g$'s attention mass and $p_g$ its within-group distribution under the summary reconstruction. The additional bias $\delta_j$ from retained pairs tilts the group mass by $Z_g$.
+
+```math
+\begin{aligned}
+Z_g &= \mathbb E_{j\sim p_g}[e^{\delta_j}], \\
+w_g^{\mathrm{full}} &= \frac{w_gZ_g}{\sum_h w_hZ_h}.
+\end{aligned}
+```
+
+Equal means of $\delta_j$ can yield unequal $Z_g$. For example, a constant bias in one group and a nonconstant bias with the same mean in the other yield a larger multiplier for the nonconstant group by strict convexity. Macer separates token retention budgets from ranking in OmniLLMs. FlawPrint applies this distinction inside attention to the pair component left after fixing the trace matrix's diagonal and row sums. [Macer](https://arxiv.org/html/2608.01665v1)
+
+Four readouts isolate the two effects at the same layer state. Each row below uses the same nodes, potential strength and value vectors. The first group contains class and content keys. The second contains available trace keys.
+
+| Mode | Group mass | Within-group odds |
+|---|---|---|
+| `summary` | Summary | Summary |
+| `conditional` | Summary | Full |
+| `mass` | Full | Summary |
+| `coupled` | Full | Full |
+
+`conditional` preserves each group's summary mass and uses the full pair potential to select keys inside it. `mass` isolates the allocation effect. An empty group receives zero mass. With `field_only`, only the content group remains. At a fixed layer state, `conditional` then agrees with `coupled` and `mass` agrees with `summary` up to roundoff.
+
+Use `--mode conditional` or `--mode mass` with `deep.py train` or the four-seed `deep.py experiment`. For independent comparisons, use the same caches, partitions, seeds and validation selection for the four modes. Keep separate output directories for each mode.
 
 ### Fixed-Checkpoint Intervention
 
@@ -461,8 +489,12 @@ python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/n
 | `potential_disabled_risk` / `potential_risk_delta` | Whole-model raw risk with the potential disabled / original minus disabled risk |
 | `uniform_readout_risk` / `query_readout_delta` | Whole-model risk with uniform content responsibilities / original minus uniform risk |
 | `summary_readout_risk` / `pair_readout_delta` | Whole-model risk with summary-reconstructed relations / original minus summary risk |
+| `pair_trace_mass_shift` | Mean absolute change in trace attention mass from the same-state summary readout |
+| `pair_selection_transport_rms` / `pair_mass_transport_rms` | Projected RMS of the selection and mass components of the local pair update |
+| `conditional_readout_risk` / `mass_readout_risk` | Whole-model logits under each isolated pair readout |
+| `pair_readout_interaction` | Full logit minus conditional and mass logits plus the summary logit |
 
-Local measurements include the class node and available content queries, with all available keys; masked nodes are excluded from their denominators. A missing relation gives zero local change. The concat control has no attention measurements and exports missing values. Coupled checkpoints add three diagnostic forwards: potential off, uniform responsibility, and summary reconstruction. Uniform and summary checkpoints report zero for their corresponding self-intervention delta; other inapplicable readouts export missing values. Input nodes and weights stay fixed while hidden states update normally in each forward pass. Probabilities and prediction sets use the original model risk.
+Local measurements average the available class and content queries. The selection and mass vectors sum to the full pair update before taking RMS. Each component averages the two orders of introducing its effect, using the same projected values. Coupled checkpoints run five diagnostic forwards covering potential off, uniform responsibility, summary reconstruction, conditional selection and mass. These forwards share input nodes and weights and recompute hidden states. Probabilities and prediction sets use the original model risk. Inapplicable diagnostics export missing values.
 
 Connect those measurements to individual news decisions with:
 
@@ -470,7 +502,7 @@ Connect those measurements to individual news decisions with:
 python -B research.py transport ./outputs/neural42/intervention.jsonl --dataset weibo --scope real --group-key group --repeats 1000 --seed 42 --output ./outputs/neural42/transport.json
 ```
 
-This CPU analysis reads the explained predictions from one coupled checkpoint. It preserves every input ID, reports label coverage, checks the measured projected remainder against its bound, and connects each row to its summary, uniform, and potential-off risk changes. Labeled rows additionally produce rescued, harmed, and net-corrected counts with event-group paired bootstrap intervals.
+This CPU analysis reads the explained predictions from one coupled checkpoint. It retains every input ID, reports label coverage and checks the measured projected remainder against its bound. With the four pair readouts, it records per-ID changes from summary to conditional and mass, and their interaction at the news logit. Labeled rows produce rescued, harmed and net-corrected counts with event-group paired bootstrap intervals. Older exports retain their original summary, uniform and potential-off comparisons.
 
 All intervention decisions use the same raw news-head threshold, $\hat y=\mathbb{1}[\ell\ge0]$. The normalized accuracy change is:
 
@@ -483,7 +515,7 @@ Probability calibration and abstention remain part of their separately exported 
 
 The remainder check reports the numerical tolerance $32\epsilon_{\mathrm{float32}}(1+b_{\mathrm{rem}})$ per row. It measures local finite-strength error after projection; whole-model risk changes come from the separate intervention forwards. Independently trained summary/coupled and uniform/coupled comparisons continue to use the four-seed experiment and paired comparison commands.
 
-Pair diagnostics are available for coupled checkpoints. Local summary removal reuses the current Q/K/V tensors and masks; it does not launch another whole-model forward. Other modes export missing values for these fields. Compare these measurements by news ID with `pair_readout_delta` and the paired task outcomes: retained matrix energy, local attention use, and final correction measure different stages of the same readout.
+Coupled checkpoints report the full set of pair diagnostics. Conditional and mass checkpoints report their local shift in trace mass relative to the summary readout. Local comparisons reuse the current Q/K/V tensors and masks. Retained matrix energy, local value updates and whole-model corrections measure different stages of the readout.
 
 For a fixed query and head, let `p` be summary attention, `delta` the full-minus-summary logit change, `S = Cov_p(V, delta)`, `D` the value diameter, and `L` the logit-change range. At any finite strength `t`, the update is `t S + R(t)`, with `norm(R(t)) <= t^2 D L^2 / 8`. This bound covers distinct continuous logits. A zero tangent can leave a nonzero second-order response; the reported remainder bound quantifies the finite error. Each head's bound is multiplied by its output-projection Frobenius norm, summed across heads, and aggregated using the same query and output-width denominator as the measured update. The model's scaled pair bias is included in `delta`, so the exported bound uses `t = 1`. Diagnostics leave predictions unchanged and keep the shared value offset out of the calculation. [GOAT](https://arxiv.org/html/2601.15380v2) provides related attention-prior and value-sensitivity analysis; this diagnostic changes pair logits while holding values fixed.
 

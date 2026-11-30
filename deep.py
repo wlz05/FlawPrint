@@ -12,7 +12,7 @@ from PIL.Image import DecompressionBombError
 from engine.storage import relative_path, resolved, same_path, read_json, write_json, read_rows, write_rows, load_bundle, digest, protect_outputs, staged_outputs
 from engine.data import normalize, missing
 from engine.provenance import source_digest
-from engine.package import configuration, configuration_record, is_builtin
+from engine.package import configuration, configuration_record, is_builtin, NEURAL_MODES
 from engine.results import SEEDS, seed_summary
 
 def experiment_commands(args):
@@ -111,7 +111,7 @@ def arguments() -> argparse.Namespace:
     training.add_argument("--config", default="builtin:neural")
     training.add_argument("--profile-config", default="builtin:default")
     training.add_argument("--seed", type=int)
-    training.add_argument("--mode", type=str.lower, choices=("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary"))
+    training.add_argument("--mode", type=str.lower, choices=NEURAL_MODES)
     training.add_argument("--dataset", type=str.lower, choices=("weibo", "weibo21", "finefake"))
     training.add_argument("--output", default="./models/neural")
     training.add_argument("--state", help="Relative epoch checkpoint outside the selected model directory")
@@ -130,7 +130,7 @@ def arguments() -> argparse.Namespace:
     experiment.add_argument("--config", default="builtin:neural")
     experiment.add_argument("--profile-config", default="builtin:default")
     experiment.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
-    experiment.add_argument("--mode", type=str.lower, choices=("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary"))
+    experiment.add_argument("--mode", type=str.lower, choices=NEURAL_MODES)
     experiment.add_argument("--dataset", type=str.lower, choices=("weibo", "weibo21", "finefake"), required=True)
     experiment.add_argument("--output", default="./outputs/experiment")
     experiment.add_argument("--dry-run", action="store_true")

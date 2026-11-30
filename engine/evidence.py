@@ -11,7 +11,7 @@ from engine.experiment import indices
 from engine.metrics import evaluate, binary
 from engine.copula import Marginals, correlation, score, positive_matrix
 from engine.profile import DomainProfile, ProfileConfig
-from engine.results import prediction_rows, score_rows
+from engine.results import prediction_rows, score_rows, PAIR_ALLOCATION_DIAGNOSTICS, PAIR_ALLOCATION_RISKS
 from engine.dependence import availability
 from engine.data import missing
 from engine.storage import subset, validate_bundle
@@ -28,6 +28,11 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
     validate_partitions(rows)
     fields = ("pair_relation_fraction", "pair_contrast_rms", "pair_attention_shift_tv", "pair_value_transport_rms", "pair_tangent_transport_rms", "pair_transport_remainder_rms", "pair_transport_remainder_bound")
     controls = {"summary": ("summary_readout_risk", "pair_readout_delta"), "uniform": ("uniform_readout_risk", "query_readout_delta"), "potential_off": ("potential_disabled_risk", "potential_risk_delta")}
+    allocation_fields = (*PAIR_ALLOCATION_DIAGNOSTICS, *PAIR_ALLOCATION_RISKS)
+    with_allocation = any(row.get(key) is not None for row in rows for key in allocation_fields)
+    if with_allocation:
+        fields = (*fields, *PAIR_ALLOCATION_DIAGNOSTICS)
+        controls.update(conditional=("conditional_readout_risk", None), mass=("mass_readout_risk", None))
     checkpoints, details = set(), []
     for row in rows:
         checksum = row.get("checkpoint_sha256")
@@ -38,16 +43,23 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
             raise ValueError("Transport analysis requires explained content-conditioned coupled predictions")
         if row.get("split") != "test" or row.get("profile_overlap", False) or not isinstance(row.get(group_key), str) or not row[group_key].strip():
             raise ValueError("Transport analysis requires held-out test rows with grouping metadata")
-        required = (*fields, *(key for pair in controls.values() for key in pair))
+        required = (*fields, *(key for pair in controls.values() for key in pair if key is not None))
         if any(row.get(key) is None for key in required):
             raise ValueError("Transport analysis requires complete --explain diagnostics")
         for name, (risk, difference) in controls.items():
-            if not np.isclose(row["fusion_risk"] - row[risk], row[difference], rtol=1e-5, atol=1e-7):
+            if difference is not None and not np.isclose(row["fusion_risk"] - row[risk], row[difference], rtol=1e-5, atol=1e-7):
                 raise ValueError("Transport analysis found an inconsistent " + name + " intervention delta")
         # Paper (10): Check the measured projected remainder against its bound.
         remainder, bound = row["pair_transport_remainder_rms"], row["pair_transport_remainder_bound"]
         tolerance = 32.0 * float(np.finfo(np.float32).eps) * (1 + bound)
         detail = {key: row[key] for key in ("id", "domain", "group", "label", *fields) if key in row}
+        if with_allocation:
+            summary = row["summary_readout_risk"]
+            conditional, mass = row["conditional_readout_risk"], row["mass_readout_risk"]
+            interaction = row["fusion_risk"] - conditional - mass + summary
+            if row.get("pair_readout_interaction") is None or not np.isclose(interaction, row["pair_readout_interaction"], rtol=1e-5, atol=1e-7):
+                raise ValueError("Transport analysis found an inconsistent pair readout interaction")
+            detail["pair_readout"] = {"selection_vs_summary": conditional - summary, "mass_vs_summary": mass - summary, "interaction": interaction}
         full_prediction = int(row["fusion_risk"] >= 0)
         interventions = {}
         for name, (risk, difference) in controls.items():
@@ -56,7 +68,8 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
             if "label" in row:
                 states = {(False, True): "rescued", (True, False): "harmed", (True, True): "unchanged_correct", (False, False): "unchanged_wrong"}
                 outcome = states[decision == row["label"], full_prediction == row["label"]]
-            interventions[name] = {"risk": row[risk], "prediction": decision, "risk_delta": row[difference], "transition": outcome}
+            delta = row["fusion_risk"] - row[risk] if difference is None else row[difference]
+            interventions[name] = {"risk": row[risk], "prediction": decision, "risk_delta": delta, "transition": outcome}
         detail.update(remainder_bound_satisfied=bool(remainder <= bound + tolerance), remainder_bound_tolerance=float(tolerance), raw_head_risk=row["fusion_risk"], raw_head_prediction=full_prediction, interventions=interventions)
         details.append(detail)
     if len(checkpoints) != 1:
@@ -72,13 +85,15 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
                 row.pop(field, None)
             result.append(row)
         return result
-    full = raw_head("fusion_risk")
+    contrasts = {name: (risk, "fusion_risk") for name, (risk, _) in controls.items()}
+    if with_allocation:
+        contrasts.update(selection_vs_summary=("summary_readout_risk", "conditional_readout_risk"), mass_vs_summary=("summary_readout_risk", "mass_readout_risk"))
     comparisons = {}
-    for name, (risk, _) in controls.items():
-        reference = raw_head(risk)
-        comparison = paired(reference, full, repeats=repeats, seed=seed, group_key=group_key) if labeled else None
+    for name, (baseline, candidate) in contrasts.items():
+        reference, intervention = raw_head(baseline), raw_head(candidate)
+        comparison = paired(reference, intervention, repeats=repeats, seed=seed, group_key=group_key) if labeled else None
         if comparison is not None:
-            change = transitions(reference, full, "fusion_risk")
+            change = transitions(reference, intervention, "fusion_risk")
             change["net_corrected"] = change["rescued"] - change["harmed"]
             comparison["transitions"] = change
         comparisons[name] = comparison

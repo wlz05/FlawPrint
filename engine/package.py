@@ -7,6 +7,8 @@ import hashlib
 import json
 
 VERSION = "FlawPrint 1.1"
+PAIR_READOUT_MODES = ("conditional", "mass")
+NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_READOUT_MODES)
 
 # Keep released settings available without external configuration files.
 PRESETS = {
@@ -117,10 +119,11 @@ PRESETS = {
             'config': 'builtin:neural',
             'frozen_encoders': ['bert', 'mae', 'clip'],
             'optional_encoder': 'forensic',
-            'modes': ['coupled', 'unbiased', 'independent', 'deep', 'concat', 'uniform', 'broadcast', 'diagonal', 'shuffled', 'summary'],
+            'modes': list(NEURAL_MODES),
             'core_comparisons': {
                 'pair_information': ['summary', 'coupled'],
-                'content_readout': ['uniform', 'coupled']
+                'content_readout': ['uniform', 'coupled'],
+                'pair_selection_and_mass': ['summary', 'conditional', 'mass', 'coupled']
             },
             'source_reference': 'group cross-fitting',
             'target_reference': 'independent unlabeled profile rows',

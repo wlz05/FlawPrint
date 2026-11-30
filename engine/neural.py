@@ -8,9 +8,9 @@ import math
 from numbers import Real
 import torch
 from torch import nn
+from engine.package import NEURAL_MODES as MODES, PAIR_READOUT_MODES
 
-MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary")
-BIASED = ("coupled", "uniform", "broadcast", "diagonal", "shuffled", "summary")
+BIASED = ("coupled", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_READOUT_MODES)
 
 def bounded_relation(relation: torch.Tensor) -> torch.Tensor:
     """Paper (5): Gbar = (G / s) / (1 / s + ||G / s||_F) for safe s > 0."""
@@ -82,6 +82,18 @@ def transport(current: torch.Tensor, reference: torch.Tensor, values: torch.Tens
         raise ValueError("Value transport overflowed; rescale the values")
     return result.masked_fill(~observed[:, None, :, None], 0)
 
+def regroup(masses: torch.Tensor, scores: torch.Tensor, selected: torch.Tensor, prefix: int) -> torch.Tensor:
+    """Combine one attention distribution's group masses with another's local odds."""
+    groups = []
+    for span in (slice(0, prefix), slice(prefix, None)):
+        keys = selected[:, None, None, span]
+        local = scores[..., span].masked_fill(~keys, -torch.inf)
+        # Make empty groups safe for softmax and remove their weights afterward.
+        local = local.masked_fill(~keys.any(-1, keepdim=True), 0)
+        conditional = local.softmax(-1).masked_fill(~keys, 0)
+        groups.append(masses[..., span].sum(-1, keepdim=True) * conditional)
+    return torch.cat(groups, dim=-1)
+
 def sensitivity(reference: torch.Tensor, direction: torch.Tensor, values: torch.Tensor, observed: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Paper (10): Delta m = Cov_p(V, delta) + R with ||R|| <= D_V L_delta^2 / 8."""
     transport(reference, reference, values, observed)
@@ -137,7 +149,7 @@ def potential(logits: torch.Tensor, observed: torch.Tensor, relation: torch.Tens
         relation = torch.diag_embed(relation.diagonal(dim1=-2, dim2=-1))
     elif mode == "shuffled":
         relation = scramble(relation, mask)
-    elif mode not in ("coupled", "uniform"):
+    elif mode not in ("coupled", "uniform", *PAIR_READOUT_MODES):
         raise ValueError("The attention potential requires a biased comparison mode")
     # Map each content query onto its available trace anchors.
     affinity = logits[:, :, :prefix, prefix:].masked_fill(~observed[:, None, :prefix, None], 0)
@@ -224,9 +236,10 @@ class ResidualBlock(nn.Module):
 
     def forward(self, tokens: torch.Tensor, observed: torch.Tensor, relation: torch.Tensor, mode: str, diagnostics: list | None = None) -> torch.Tensor:
         batch, length, dimension = tokens.shape
+        prefix = length - relation.shape[-1]
         # Discard unavailable values before normalization and matrix products.
         tokens = tokens.masked_fill(~observed[:, :, None], 0)
-        trace_mask = observed[:, length - relation.shape[-1]:]
+        trace_mask = observed[:, prefix:]
         relation = relation.masked_fill(~(trace_mask[:, :, None] & trace_mask[:, None, :]), 0)
         qkv = self.qkv(self.norm(tokens)).reshape(batch, length, 3, self.heads, self.width).permute(2, 0, 3, 1, 4)
         query, key, value = qkv.unbind(0)
@@ -240,10 +253,21 @@ class ResidualBlock(nn.Module):
         selected = observed.clone()
         if self.field_only:
             # Use physical anchors to route semantic values only.
-            selected[:, length - relation.shape[-1]:] = False
-        weights = torch.softmax(logits.masked_fill(~selected[:, None, None, :], -torch.inf), dim=-1)
+            selected[:, prefix:] = False
+        keys = selected[:, None, None, :]
+        full = logits.masked_fill(~keys, -torch.inf).softmax(-1)
+        weights = full
+        if mode in PAIR_READOUT_MODES or mode == "coupled" and diagnostics is not None:
+            # Use equal-summary relations to isolate the contribution of retained pairs.
+            summary = summarize(relation, trace_mask)
+            reduced = strength * potential(original, observed, summary, "coupled", unit=self.unit_coordinates)
+            summary_logits = original + reduced
+            alternative = summary_logits.masked_fill(~keys, -torch.inf).softmax(-1)
+            if mode == "conditional":
+                weights = regroup(alternative, logits, selected, prefix)
+            elif mode == "mass":
+                weights = regroup(full, summary_logits, selected, prefix)
         if diagnostics is not None:
-            prefix = length - relation.shape[-1]
             queries = observed[:, :prefix]
             centered = contrast(bias, selected) if bias is not None else torch.zeros_like(logits)
             pairs = (queries.sum(-1) * selected.sum(-1) * self.heads).clamp_min(1)
@@ -256,14 +280,21 @@ class ResidualBlock(nn.Module):
             shifts = (weights[:, :, :prefix] - plain[:, :, :prefix]).abs().sum(-1) * queries[:, None]
             variation = shifts.sum((1, 2)) / (2 * self.heads * queries.sum(-1).clamp_min(1))
             measured = {"attention_contrast_rms": rms, "attention_shift_tv": variation, "value_transport_rms": value_rms}
+            if mode in ("coupled", *PAIR_READOUT_MODES):
+                shift = (weights[..., prefix:].sum(-1) - alternative[..., prefix:].sum(-1)).abs()
+                measured["pair_trace_mass_shift"] = ((shift[..., :prefix] * queries[:, None]).sum((1, 2)) / (self.heads * queries.sum(-1).clamp_min(1))).clamp(0, 1)
             if mode == "coupled":
-                summary = summarize(relation, observed[:, prefix:])
-                # Remove only pair information while keeping the current layer state fixed.
-                reduced = strength * potential(original, observed, summary, "coupled", unit=self.unit_coordinates)
                 difference = contrast(bias - reduced, selected)[:, :, :prefix]
-                alternative = torch.softmax((original + reduced).masked_fill(~selected[:, None, None, :], -torch.inf), dim=-1)
                 pair_update = transport(weights, alternative, value, selected).transpose(1, 2).reshape(batch, length, dimension)
                 pair_update = torch.nn.functional.linear(pair_update, self.output.weight)
+                conditional = regroup(alternative, logits, selected, prefix)
+                mass = regroup(full, summary_logits, selected, prefix)
+                # Average the two orders of adding selection and mass to split the value update.
+                selection = transport((conditional + full) / 2, (alternative + mass) / 2, value, selected)
+                selection = torch.nn.functional.linear(selection.transpose(1, 2).reshape(batch, length, dimension), self.output.weight)
+                allocation = pair_update - selection
+                measured["pair_selection_transport_rms"] = (selection[:, :prefix].square().sum((1, 2)) / updates).sqrt()
+                measured["pair_mass_transport_rms"] = (allocation[:, :prefix].square().sum((1, 2)) / updates).sqrt()
                 tangent, remainder = sensitivity(alternative, bias - reduced, value, selected)
                 tangent = tangent.transpose(1, 2).reshape(batch, length, dimension)
                 tangent = torch.nn.functional.linear(tangent, self.output.weight)

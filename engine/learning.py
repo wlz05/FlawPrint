@@ -24,8 +24,10 @@ from engine.data import audit_splits, SPLITS, SPLIT_ALIASES
 from engine.lineage import collect, ensure_disjoint, components
 from engine.metrics import binary
 from engine.neural import NeuralConfig, ResidualAttention, BIASED
+from engine.package import PAIR_READOUT_MODES
 from engine.profile import DomainProfile, ProfileConfig
 from engine.provenance import source_digest
+from engine.results import ATTENTION_DIAGNOSTICS, UNIT_ATTENTION_DIAGNOSTICS
 from engine.storage import relative_path, resolved, subset, read_json, write_json, validate_bundle, digest, native, atomic_stream, protect_outputs
 from engine.traces import NAMES
 
@@ -248,12 +250,12 @@ def logits(model: ResidualAttention, packet: dict, indices: list[int], device: s
                 raise ValueError("Neural inference requires one finite risk per selected sample")
             values.append(risk)
             if diagnostics is not None:
-                for name in ("attention_contrast_rms", "attention_shift_tv", "pair_relation_fraction", "pair_contrast_rms", "pair_attention_shift_tv", "value_transport_rms", "pair_value_transport_rms", "pair_tangent_transport_rms", "pair_transport_remainder_rms", "pair_transport_remainder_bound"):
+                for name in ATTENTION_DIAGNOSTICS:
                     if name in output:
                         if not isinstance(output[name], torch.Tensor):
                             raise ValueError("Neural diagnostics require tensors: " + name)
                         value = output[name].detach().cpu().numpy()
-                        if value.shape != risk.shape or value.dtype.kind != "f" or not np.isfinite(value).all() or np.any(value < 0) or name in ("attention_shift_tv", "pair_relation_fraction", "pair_attention_shift_tv") and np.any(value > 1):
+                        if value.shape != risk.shape or value.dtype.kind != "f" or not np.isfinite(value).all() or np.any(value < 0) or name in UNIT_ATTENTION_DIAGNOSTICS and np.any(value > 1):
                             raise ValueError("Neural diagnostics require finite aligned values: " + name)
                         measurements.setdefault(name, []).append(value)
     if diagnostics is not None:
@@ -272,14 +274,15 @@ def scored(rows: list[dict], indices: list[int], risks: np.ndarray) -> list[dict
 def signature(archive: dict) -> dict:
     return {name: {"sha256": value.get("sha256"), "frozen": value.get("frozen")} for name, value in archive["provenance"].get("encoders", {}).items()}
 
+def relation_operator(mode: str) -> str:
+    return "pair-" + mode + "-reference-v1" if mode in PAIR_READOUT_MODES else "content-conditioned-reference-v2"
+
 def checkpoint(metadata: dict) -> NeuralConfig:
     required = {"version", "weights_sha256", "config", "dimensions", "feature_order", "trace_names", "normalizers", "encoder_signature", "calibration", "fit_identifiers", "fit_history", "profiles", "profile_sha256"}
     if not isinstance(metadata, dict) or not required.issubset(metadata):
         raise ValueError("Neural checkpoint metadata is missing required fields")
     if metadata["version"] not in ("flawprint-neural-v1", "flawprint-neural-v2"):
         raise ValueError("The neural checkpoint version is unsupported")
-    if metadata["version"] == "flawprint-neural-v2" and metadata.get("relation_operator") != "content-conditioned-reference-v2":
-        raise ValueError("The neural checkpoint relation operator is unsupported")
     if "finefake-paper-3407" in metadata.get("benchmark_protocols", []) and metadata.get("evidence_identity_policy") != "split-independent-content":
         raise ValueError("FineFake checkpoints require split-independent content identities; refit legacy split-scoped histories")
     mappings = ("config", "dimensions", "normalizers", "encoder_signature", "fit_history", "profiles", "profile_sha256")
@@ -314,6 +317,10 @@ def checkpoint(metadata: dict) -> NeuralConfig:
     except TypeError as error:
         raise ValueError("Neural checkpoint configuration fields are invalid") from error
     config.validate()
+    if metadata["version"] == "flawprint-neural-v2" and metadata.get("relation_operator") != relation_operator(config.mode):
+        raise ValueError("The neural checkpoint relation operator does not match its readout mode")
+    if metadata["version"] == "flawprint-neural-v1" and config.mode in PAIR_READOUT_MODES:
+        raise ValueError("The legacy checkpoint schema does not support the pair readout mode")
     ensure_disjoint([], metadata["fit_history"])
     apply_calibration([], metadata["calibration"])
     return config
@@ -646,7 +653,7 @@ def fit(bundle: dict, archive: dict, output: str, config: NeuralConfig, profile_
     fit_rows = [rows[index] for role in ("train", "validation", "calibration") for index in partitions[role]]
     if source_digest() != implementation:
         raise ValueError("The source implementation changed during training")
-    metadata = {"version": "flawprint-neural-v2", "relation_operator": "content-conditioned-reference-v2", "config": asdict(config), "dimensions": dimensions, "feature_order": list(dimensions), "trace_names": bundle["names"].tolist(), "normalizers": normalizers, "encoder_signature": signature(archive), "calibration": state, "fit_identifiers": [row["id"] for row in fit_rows], "fit_history": collect(fit_rows), "source_sha256": implementation, "selection_metric": "source validation macro F1", "trainable_parameters": sum(value.numel() for value in model.parameters() if value.requires_grad), "history": history, "best_validation_macro_f1": best_score, "backbones": "Frozen local feature encoders; trainable projectors, attention and heads", "target_labels_used_for_fitting": False}
+    metadata = {"version": "flawprint-neural-v2", "relation_operator": relation_operator(config.mode), "config": asdict(config), "dimensions": dimensions, "feature_order": list(dimensions), "trace_names": bundle["names"].tolist(), "normalizers": normalizers, "encoder_signature": signature(archive), "calibration": state, "fit_identifiers": [row["id"] for row in fit_rows], "fit_history": collect(fit_rows), "source_sha256": implementation, "selection_metric": "source validation macro F1", "trainable_parameters": sum(value.numel() for value in model.parameters() if value.requires_grad), "history": history, "best_validation_macro_f1": best_score, "backbones": "Frozen local feature encoders; trainable projectors, attention and heads", "target_labels_used_for_fitting": False}
     if training_file is not None:
         if digest(training_file) != state_checksum:
             raise ValueError("The training state changed before model publication")
@@ -749,6 +756,7 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
     risks = logits(model, packet, list(range(len(rows))), device, config.batch_size, measurements)
     disabled, uniform = risks, risks if config.mode == "uniform" else None
     summarized = risks if config.mode == "summary" else None
+    readouts = {}
     if explain:
         try:
             if config.mode in BIASED:
@@ -761,6 +769,10 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
                 # Retain the same query rule while removing unsummarized pair information.
                 model.config = replace(config, mode="summary")
                 summarized = logits(model, packet, list(range(len(rows))), device, config.batch_size)
+                # Reuse the checkpoint to isolate each way retained pairs can change attention.
+                for mode in PAIR_READOUT_MODES:
+                    model.config = replace(config, mode=mode)
+                    readouts[mode] = logits(model, packet, list(range(len(rows))), device, config.batch_size)
         finally:
             model.config = config
     predictions = apply_calibration(scored(rows, list(range(len(rows))), risks), metadata["calibration"])
@@ -779,9 +791,12 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
             row["query_readout_delta"] = float(risks[index]) - float(uniform[index]) if uniform is not None else None
             row["summary_readout_risk"] = float(summarized[index]) if summarized is not None else None
             row["pair_readout_delta"] = float(risks[index]) - float(summarized[index]) if summarized is not None else None
-            for name in ("attention_contrast_rms", "attention_shift_tv", "pair_relation_fraction", "pair_contrast_rms", "pair_attention_shift_tv", "value_transport_rms", "pair_value_transport_rms", "pair_tangent_transport_rms", "pair_transport_remainder_rms", "pair_transport_remainder_bound"):
+            if readouts:
+                conditional, mass = (float(readouts[mode][index]) for mode in PAIR_READOUT_MODES)
+                row.update(conditional_readout_risk=conditional, mass_readout_risk=mass, pair_readout_interaction=float(risks[index]) - conditional - mass + float(summarized[index]))
+            for name in ATTENTION_DIAGNOSTICS:
                 row[name] = float(measurements[name][index]) if name in measurements else None
-            row["intervention_scope"] = "Fixed checkpoint and nodes; local attention contrasts and potential-off, uniform, and summary readouts"
+            row["intervention_scope"] = "Fixed checkpoint and inputs; local attention contrasts and matched whole-model readouts"
     # Bind every returned prediction to one complete checkpoint snapshot.
     if any(not path.is_file() or not path.resolve().is_relative_to(root.resolve()) or digest(path) != expected for path, expected in files.items()):
         raise ValueError("The neural checkpoint artifacts changed during inference")

@@ -25,7 +25,7 @@ from engine.storage import subset, write_rows, read_rows, read_json, save_bundle
 from engine.synthetic import fixture
 try:
     import torch
-    from engine.neural import NeuralConfig, ResidualAttention, ResidualBlock, potential, scramble, contrast, summarize, transport, sensitivity
+    from engine.neural import NeuralConfig, ResidualAttention, ResidualBlock, potential, scramble, contrast, summarize, transport, sensitivity, regroup
     from engine.learning import prepare, relation, fit, predict, standardize, logits, scored
 except ImportError:
     torch = None
@@ -1743,12 +1743,80 @@ class NeuralTests(unittest.TestCase):
     def test_summary_cli_and_experiment_metadata_share_the_same_controls(self) -> None:
         import deep
         from engine.package import configuration
-        with patch.object(sys, "argv", ["deep.py", "train", "./physical.npz", "./deep.npz", "--mode", "Summary"]):
-            arguments = deep.arguments()
-        self.assertEqual(arguments.mode, "summary")
+        for command in ("train", "experiment"):
+            for mode in ("summary", "conditional", "mass"):
+                with self.subTest(command=command, mode=mode), patch.object(sys, "argv", ["deep.py", command, "./physical.npz", "./deep.npz", "--dataset", "weibo", "--mode", mode.capitalize()]):
+                    self.assertEqual(deep.arguments().mode, mode)
         extension = configuration("builtin:experiment")["neural_extension"]
-        self.assertIn("summary", extension["modes"])
-        self.assertEqual(extension["core_comparisons"], {"pair_information": ["summary", "coupled"], "content_readout": ["uniform", "coupled"]})
+        self.assertTrue({"summary", "conditional", "mass"}.issubset(extension["modes"]))
+        self.assertEqual(extension["core_comparisons"]["pair_information"], ["summary", "coupled"])
+        self.assertEqual(extension["core_comparisons"]["content_readout"], ["uniform", "coupled"])
+        self.assertEqual(extension["core_comparisons"]["pair_selection_and_mass"], ["summary", "conditional", "mass", "coupled"])
+
+    def test_same_summary_pair_dispersion_moves_mass_at_equal_mean_bias(self) -> None:
+        hidden = torch.tensor([[0., 1., -1., 0.], [1., 0., 0., -1.], [-1., 0., 0., 1.], [0., -1., 1., 0.]], dtype=torch.float64)[None]
+        observed = torch.ones(1, 6, dtype=torch.bool)
+        responsibilities = torch.tensor([.4, .3, .2, .1], dtype=hidden.dtype)
+        base = torch.zeros(1, 1, 6, 6, dtype=hidden.dtype)
+        base[:, :, :2, 2:] = responsibilities.log()
+        reconstructed = summarize(hidden, observed[:, 2:])
+        torch.testing.assert_close(reconstructed, torch.zeros_like(hidden))
+        bias = potential(base, observed, hidden, "coupled")
+        torch.testing.assert_close(bias[0, 0, 0, 0], bias[0, 0, 0, 2:] @ responsibilities)
+        self.assertGreater(float(bias[0, 0, 0, 2:].std()), 0.)
+        summary, full = base.softmax(-1), (base + bias).softmax(-1)
+        conditional = regroup(summary, base + bias, observed, 2)
+        mass = regroup(full, base, observed, 2)
+        self.assertGreater(float(full[0, 0, 0, 2:].sum()), float(summary[0, 0, 0, 2:].sum()))
+        torch.testing.assert_close(conditional[..., 2:].sum(-1), summary[..., 2:].sum(-1))
+        torch.testing.assert_close(mass[..., 2:].sum(-1), full[..., 2:].sum(-1))
+        self.assertGreater(float((conditional - summary).abs().amax()), 0.)
+        values = torch.tensor([[[[0.], [0.], [1.], [1.], [1.], [1.]]]], dtype=hidden.dtype)
+        torch.testing.assert_close((conditional @ values)[:, :, :2], (summary @ values)[:, :, :2])
+        torch.testing.assert_close((mass @ values)[:, :, :2], (full @ values)[:, :, :2])
+
+    def test_regroup_preserves_local_odds_with_missing_and_underflowed_groups(self) -> None:
+        summary = torch.tensor([[[[-1000., -1001., 2., 1.]]], [[[0., 1., 2., 3.]]]], dtype=torch.float64, requires_grad=True)
+        full = torch.tensor([[[[1., 2., 3., 1.]]], [[[1., 2., float("nan"), float("nan")]]]], dtype=torch.float64, requires_grad=True)
+        selected = torch.tensor([[True, True, True, True], [True, True, False, False]])
+        keys = selected[:, None, None, :]
+        first = summary.masked_fill(~keys, -torch.inf).softmax(-1)
+        second = full.masked_fill(~keys, -torch.inf).softmax(-1)
+        conditional, mass = regroup(first, full, selected, 2), regroup(second, summary, selected, 2)
+        torch.testing.assert_close(mass[0, 0, 0, 0] / mass[0, 0, 0, 1], torch.exp(torch.tensor(1., dtype=torch.float64)))
+        torch.testing.assert_close(conditional[1], second[1])
+        torch.testing.assert_close(mass[1], first[1])
+        torch.testing.assert_close(conditional[0, ..., :2], torch.zeros_like(conditional[0, ..., :2]))
+        selection = ((conditional - first) + (second - mass)) / 2
+        allocation = ((mass - first) + (second - conditional)) / 2
+        torch.testing.assert_close(selection + allocation, second - first)
+        (conditional[..., 0] + mass[..., 1]).sum().backward()
+        self.assertTrue(torch.isfinite(full.grad).all() and torch.isfinite(summary.grad).all())
+        torch.testing.assert_close(full.grad[1, ..., 2:], torch.zeros_like(full.grad[1, ..., 2:]))
+
+    def test_pair_readout_modes_train_reload_and_reject_mismatched_metadata(self) -> None:
+        from engine.learning import checkpoint
+        for mode in ("conditional", "mass"):
+            with self.subTest(mode=mode):
+                directory = self.root / mode
+                configuration = replace(self.config, epochs=1, mode=mode)
+                fit(self.bundle, self.archive, directory.as_posix(), configuration, self.profile, "cpu")
+                metadata = read_json(directory / "model.json")
+                self.assertEqual(checkpoint(metadata), configuration)
+                self.assertEqual(metadata["relation_operator"], "pair-" + mode + "-reference-v1")
+                metadata["relation_operator"] = "content-conditioned-reference-v2"
+                with self.assertRaisesRegex(ValueError, "relation operator"):
+                    checkpoint(metadata)
+                plain = predict(self.bundle, self.archive, directory.as_posix(), device="cpu")
+                explained = predict(self.bundle, self.archive, directory.as_posix(), device="cpu", explain=True)
+                self.assertTrue(explained and all(row["model_mode"] == mode for row in explained))
+                self.assertEqual([row["fusion_risk"] for row in plain], [row["fusion_risk"] for row in explained])
+                shifts = [row["pair_trace_mass_shift"] for row in explained]
+                self.assertTrue(all(0 <= shift <= 1 for shift in shifts))
+                if mode == "conditional":
+                    self.assertLess(max(shifts), 1e-6)
+                else:
+                    self.assertGreater(max(shifts), 1e-6)
 
     def test_summary_control_keeps_the_same_input_nodes_and_query_parameters(self) -> None:
         model = ResidualAttention({name: 4 for name in embeddings.STREAMS}, 4, self.config).eval()
@@ -2321,6 +2389,14 @@ class NeuralTests(unittest.TestCase):
         analysis = transmission(expected, repeats=20)
         self.assertEqual(analysis["checkpoint_sha256"], checksum)
         self.assertEqual(analysis["remainder_check"]["violations"], 0)
+        self.assertIn("selection_vs_summary", analysis["comparisons"])
+        self.assertIn("mass_vs_summary", analysis["comparisons"])
+        row = next(item for item in analysis["rows"] if item["id"] == expected[0]["id"])
+        self.assertAlmostEqual(row["pair_readout"]["interaction"], expected[0]["pair_readout_interaction"])
+        incomplete = [dict(item) for item in expected]
+        incomplete[0].pop("mass_readout_risk")
+        with self.assertRaisesRegex(ValueError, "complete --explain"):
+            transmission(incomplete, repeats=20)
         self.assertFalse(list(self.root.glob(".flawprint-*")))
 
     def test_neural_cli_trains_and_predicts_from_aligned_caches(self) -> None:
