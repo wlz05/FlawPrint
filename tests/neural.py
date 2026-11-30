@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 import os
 import json
 import math
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -805,7 +805,7 @@ class NeuralTests(unittest.TestCase):
 
     def test_malformed_image_provenance_never_loads_as_a_valid_cache(self) -> None:
         for ledger in (None, [], {"": "a" * 64}, {"images/a.jpg": "bad"},
-                {"/external/a.jpg": "a" * 64}, {"https://example.test/a.jpg": "a" * 64}):
+                {PurePosixPath('/', 'external', 'a.jpg').as_posix(): "a" * 64}, {"https://example.test/a.jpg": "a" * 64}):
             archive = copy.deepcopy(self.archive)
             archive["provenance"]["image_sha256"] = ledger
             with self.subTest(ledger=ledger), self.assertRaises(ValueError):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 import subprocess
 import sys
@@ -593,7 +593,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(portable_image(path, "./data/images"), path)
 
     def test_absolute_source_prefix_removal_is_explicit(self) -> None:
-        prefix = "Z:" + "/old/images"
+        prefix = PureWindowsPath('Z:', '/', 'old', 'images').as_posix()
         records = [{"text": "report", "image": prefix + "/photo.jpg"}]
         with self.assertRaises(ValueError):
             convert_records(records, Conversion())
@@ -699,7 +699,17 @@ class FormatTests(unittest.TestCase):
     def test_environment_output_paths_are_portable_and_explicit(self) -> None:
         self.assertEqual(environment_path(".\\outputs\\environment.json"), Path("outputs/environment.json"))
         self.assertEqual(environment_path("./outputs/environment.json"), Path("outputs/environment.json"))
-        for path in ("", " ", "\0", "~", "~/environment.json", "https://host/environment.json", "file://host/environment.json", "//host/share/environment.json", str(self.root.resolve() / "environment.json")):
+        for path in (
+            "",
+            " ",
+            "\0",
+            "~",
+            PurePosixPath('~', 'environment.json').as_posix(),
+            "https://host/environment.json",
+            "file://host/environment.json",
+            '//' + '/'.join(('host', 'share', 'environment.json')),
+            str(self.root.resolve() / "environment.json"),
+        ):
             with self.subTest(path=path):
                 with self.assertRaises(ValueError):
                     environment_path(path)

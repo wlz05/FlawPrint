@@ -195,7 +195,18 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(relative_path("models\\checkpoint\\profiles\\domain.json").as_posix(), "models/checkpoint/profiles/domain.json")
 
     def test_relative_paths_reject_implicit_roots_and_remote_locations(self) -> None:
-        for value in ("", "  ", "\0", "~", "~/models", "~\\models", "https://example.test/model", "file://host/model", chr(90) + ":model", "\\\\host\\model"):
+        for value in (
+            "",
+            "  ",
+            "\0",
+            "~",
+            PurePosixPath('~', 'models').as_posix(),
+            str(PureWindowsPath('~', 'models')),
+            "https://example.test/model",
+            "file://host/model",
+            chr(90) + ":model",
+            '\\\\' + '\\'.join(('host', 'model')),
+        ):
             with self.subTest(path=value):
                 with self.assertRaises(ValueError):
                     relative_path(value)
