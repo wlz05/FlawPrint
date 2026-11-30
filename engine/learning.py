@@ -24,7 +24,7 @@ from engine.data import audit_splits, SPLITS, SPLIT_ALIASES
 from engine.lineage import collect, ensure_disjoint, components
 from engine.metrics import binary
 from engine.neural import NeuralConfig, ResidualAttention, BIASED
-from engine.package import PAIR_READOUT_MODES
+from engine.package import PAIR_READOUT_MODES, REFERENCE_PRECISIONS, relation_operator
 from engine.profile import DomainProfile, ProfileConfig
 from engine.provenance import source_digest
 from engine.results import ATTENTION_DIAGNOSTICS, UNIT_ATTENTION_DIAGNOSTICS
@@ -113,20 +113,47 @@ def reference_folds(rows: list[dict], folds: int, seed: int, balanced: bool = Fa
             return [(first, second), (second, first)]
     return list(StratifiedGroupKFold(folds, shuffle=True, random_state=seed).split(rows, labels, groups=identifiers))
 
-def relation(profile: DomainProfile, bundle: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Paper (4): G_ij = o_i o_j (I - P_d)_ij z_i z_j with frozen P_d = R_d^-1."""
+def observed_pairs(reference: np.ndarray, ranks: np.ndarray, observed: np.ndarray) -> np.ndarray:
+    """Marginalize unobserved Gaussian coordinates before building the pair matrix."""
+    result = np.zeros((len(ranks), ranks.shape[1], ranks.shape[1]), dtype=ranks.dtype)
+    if not len(ranks):
+        return result
+    masks, membership = np.unique(observed, axis=0, return_inverse=True)
+    membership = membership.ravel()
+    order = np.argsort(membership, kind="stable")
+    groups = np.split(order, np.cumsum(np.bincount(membership))[:-1])
+    for mask, rows in zip(masks, groups):
+        active = np.flatnonzero(mask)
+        if len(active) < 2:
+            continue
+        block = reference[np.ix_(active, active)]
+        identity = np.eye(len(active))
+        # The observed covariance block gives the marginal precision.
+        operator = identity - np.linalg.solve(block, identity)
+        values = ranks[np.ix_(rows, active)]
+        result[np.ix_(rows, active, active)] = operator[None] * values[:, :, None] * values[:, None, :]
+    return result
+
+def relation(profile: DomainProfile, bundle: dict, reference_precision: str = "joint") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Paper (4): G_ij = (I - P_d)_ij z_i z_j on the available coordinates."""
+    if reference_precision not in REFERENCE_PRECISIONS:
+        raise ValueError("Unknown reference precision policy")
     if any(profile.overlap(bundle["rows"])):
         raise ValueError("A neural query overlaps its fitted physical reference")
     transformed = profile.transform(bundle)
-    precision = np.linalg.solve(profile.reference, np.eye(len(profile.reference)))
-    # Preserve the pair contributions of the copula quadratic form.
-    local = (np.eye(len(precision)) - precision)[None] * transformed[:, :, None] * transformed[:, None, :]
+    columns = np.asarray(profile.columns)
+    available = bundle["observed"][:, columns]
+    if reference_precision == "observed":
+        local = observed_pairs(profile.reference, transformed, available)
+    else:
+        identity = np.eye(len(profile.reference))
+        precision = np.linalg.solve(profile.reference, identity)
+        local = (identity - precision)[None] * transformed[:, :, None] * transformed[:, None, :]
     samples, dimension = len(bundle["rows"]), len(bundle["names"])
     ranks, graph = np.zeros((samples, dimension)), np.zeros((samples, dimension, dimension))
     observed = np.zeros((samples, dimension), dtype=bool)
-    columns = np.asarray(profile.columns)
     ranks[:, columns] = transformed
-    observed[:, columns] = bundle["observed"][:, columns]
+    observed[:, columns] = available
     for index, first in enumerate(columns):
         graph[:, first, columns] = local[:, index]
     graph *= observed[:, :, None] * observed[:, None, :]
@@ -140,7 +167,9 @@ def canonical_bundle(bundle: dict) -> dict:
     validate_bundle(bundle)
     return dict(bundle, rows=embeddings.canonical_rows(bundle["rows"]))
 
-def prepare(bundle: dict, archive: dict, config: ProfileConfig, folds: int, use_reference: bool = True, use_alignment: bool = False, balanced: bool = False, use_pairing: bool = False) -> tuple[dict, dict]:
+def prepare(bundle: dict, archive: dict, config: ProfileConfig, folds: int, use_reference: bool = True, use_alignment: bool = False, balanced: bool = False, use_pairing: bool = False, reference_precision: str = "joint") -> tuple[dict, dict]:
+    if reference_precision not in REFERENCE_PRECISIONS:
+        raise ValueError("Unknown reference precision policy")
     bundle = canonical_bundle(bundle)
     audit_splits(bundle["rows"])
     features, observed = embeddings.align(bundle, archive)
@@ -174,7 +203,7 @@ def prepare(bundle: dict, archive: dict, config: ProfileConfig, folds: int, use_
     ranks, graph, trace_mask = np.zeros((samples, dimension), dtype=np.float32), np.zeros((samples, dimension, dimension), dtype=np.float32), np.zeros((samples, dimension), dtype=bool)
 
     def assign(indices: list[int], profile: DomainProfile) -> None:
-        first, second, third = relation(profile, subset(bundle, indices))
+        first, second, third = relation(profile, subset(bundle, indices), reference_precision)
         ranks[indices], graph[indices], trace_mask[indices] = first, second, third
 
     for domain in sorted({row["domain"] for row in bundle["rows"]}):
@@ -274,9 +303,6 @@ def scored(rows: list[dict], indices: list[int], risks: np.ndarray) -> list[dict
 def signature(archive: dict) -> dict:
     return {name: {"sha256": value.get("sha256"), "frozen": value.get("frozen")} for name, value in archive["provenance"].get("encoders", {}).items()}
 
-def relation_operator(mode: str) -> str:
-    return "pair-" + mode + "-reference-v1" if mode in PAIR_READOUT_MODES else "content-conditioned-reference-v2"
-
 def checkpoint(metadata: dict) -> NeuralConfig:
     required = {"version", "weights_sha256", "config", "dimensions", "feature_order", "trace_names", "normalizers", "encoder_signature", "calibration", "fit_identifiers", "fit_history", "profiles", "profile_sha256"}
     if not isinstance(metadata, dict) or not required.issubset(metadata):
@@ -317,10 +343,10 @@ def checkpoint(metadata: dict) -> NeuralConfig:
     except TypeError as error:
         raise ValueError("Neural checkpoint configuration fields are invalid") from error
     config.validate()
-    if metadata["version"] == "flawprint-neural-v2" and metadata.get("relation_operator") != relation_operator(config.mode):
-        raise ValueError("The neural checkpoint relation operator does not match its readout mode")
-    if metadata["version"] == "flawprint-neural-v1" and config.mode in PAIR_READOUT_MODES:
-        raise ValueError("The legacy checkpoint schema does not support the pair readout mode")
+    if metadata["version"] == "flawprint-neural-v2" and metadata.get("relation_operator") != relation_operator(config.mode, config.reference_precision):
+        raise ValueError("The neural checkpoint relation operator does not match its configuration")
+    if metadata["version"] == "flawprint-neural-v1" and (config.mode in PAIR_READOUT_MODES or config.reference_precision != "joint"):
+        raise ValueError("The legacy checkpoint schema does not support the configured pair operator")
     ensure_disjoint([], metadata["fit_history"])
     apply_calibration([], metadata["calibration"])
     return config
@@ -563,7 +589,7 @@ def fit(bundle: dict, archive: dict, output: str, config: NeuralConfig, profile_
         torch.cuda.manual_seed_all(config.seed)
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
-    packet, profiles = prepare(bundle, archive, profile_config, config.folds, config.mode != "deep", config.aligned, config.balanced_reference, config.paired)
+    packet, profiles = prepare(bundle, archive, profile_config, config.folds, config.mode != "deep", config.aligned, config.balanced_reference, config.paired, config.reference_precision)
     rows = bundle["rows"]
     partitions = {role: [index for index, row in enumerate(rows) if row["split"] == role] for role in ("train", "validation", "calibration")}
     if any(not partitions[role] for role in ("train", "validation")):
@@ -653,7 +679,7 @@ def fit(bundle: dict, archive: dict, output: str, config: NeuralConfig, profile_
     fit_rows = [rows[index] for role in ("train", "validation", "calibration") for index in partitions[role]]
     if source_digest() != implementation:
         raise ValueError("The source implementation changed during training")
-    metadata = {"version": "flawprint-neural-v2", "relation_operator": relation_operator(config.mode), "config": asdict(config), "dimensions": dimensions, "feature_order": list(dimensions), "trace_names": bundle["names"].tolist(), "normalizers": normalizers, "encoder_signature": signature(archive), "calibration": state, "fit_identifiers": [row["id"] for row in fit_rows], "fit_history": collect(fit_rows), "source_sha256": implementation, "selection_metric": "source validation macro F1", "trainable_parameters": sum(value.numel() for value in model.parameters() if value.requires_grad), "history": history, "best_validation_macro_f1": best_score, "backbones": "Frozen local feature encoders; trainable projectors, attention and heads", "target_labels_used_for_fitting": False}
+    metadata = {"version": "flawprint-neural-v2", "relation_operator": relation_operator(config.mode, config.reference_precision), "config": asdict(config), "dimensions": dimensions, "feature_order": list(dimensions), "trace_names": bundle["names"].tolist(), "normalizers": normalizers, "encoder_signature": signature(archive), "calibration": state, "fit_identifiers": [row["id"] for row in fit_rows], "fit_history": collect(fit_rows), "source_sha256": implementation, "selection_metric": "source validation macro F1", "trainable_parameters": sum(value.numel() for value in model.parameters() if value.requires_grad), "history": history, "best_validation_macro_f1": best_score, "backbones": "Frozen local feature encoders; trainable projectors, attention and heads", "target_labels_used_for_fitting": False}
     if training_file is not None:
         if digest(training_file) != state_checksum:
             raise ValueError("The training state changed before model publication")
@@ -741,7 +767,7 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
             continue
         profile = references[reference]
         selected_indices = [index for index, row in enumerate(rows) if row["domain"] == domain]
-        ranks, graph, mask = relation(profile, subset(selected, selected_indices))
+        ranks, graph, mask = relation(profile, subset(selected, selected_indices), config.reference_precision)
         packet["ranks"][selected_indices], packet["graph"][selected_indices], packet["trace_observed"][selected_indices] = ranks, graph, mask
     packet, _ = standardize(packet, [], metadata["normalizers"])
     if metadata["version"] == "flawprint-neural-v1" and config.mode == "coupled":
@@ -781,6 +807,7 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
         row["checkpoint_version"] = metadata["version"]
         row["checkpoint_sha256"] = checksum
         row["relation_operator"] = metadata.get("relation_operator", "broadcast-reference-v1")
+        row["reference_precision"] = config.reference_precision
         row["embedding_protocol_verified"] = bool(metadata.get("embedding_protocol", {}).get("complete"))
         row["reference_domain"] = reference_domain or row["domain"]
         row["physical_reference_available"] = row["reference_domain"] in metadata["profiles"]

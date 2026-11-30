@@ -93,6 +93,19 @@ c_i &= \frac{1}{\sqrt D}\sum_j\bar G_{ij}.
 
 [bounded_relation](engine/neural.py) evaluates the same normalization as $\frac{G/s}{s^{-1}+\lVert G/s\rVert_F}$. Ordinary-range inputs use $s=1$; overflow-prone inputs use a magnitude scale that keeps the norm finite. This retains the pair directions and gradients at large finite magnitudes.
 
+**Observed-coordinate precision.** Masking entries after joint inversion can leave a pair contribution induced by an unavailable trace. If $O$ is the observed set and $M$ its complement, marginalizing $M$ under the frozen Gaussian copula gives
+
+```math
+\begin{aligned}
+P^{\mathrm{obs}} &= (\widehat R_{OO})^{-1}, \\
+                 &= P_{OO}-P_{OM}P_{MM}^{-1}P_{MO}.
+\end{aligned}
+```
+
+The `observed` policy uses $P^{\mathrm{obs}}$ for the pair terms while keeping the same rank coordinates and masks. The `joint` policy uses the block $P_{OO}$ of the joint precision. The two agree with complete observations. Per-mask solves use the frozen reference, require no imputation of query coordinates and add no trainable parameters. The standard two-image-trace requirement still applies. The marginal model uses the fitted reference distribution and does not estimate the cause of missingness. [Observed-data Gaussian copula likelihood](https://arxiv.org/html/2507.06785v1)
+
+Set `--reference-precision observed` on `deep.py train` or `deep.py experiment`. Train a matched `--reference-precision joint` run on the same caches, partitions, mode and seeds. Prediction restores the policy from the checkpoint and exports it as `reference_precision`.
+
 **CET, paper (6)-(7).** Every layer and head derives responsibilities from its current content queries:
 
 ```math

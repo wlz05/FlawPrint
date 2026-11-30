@@ -14,6 +14,7 @@ from engine.profile import DomainProfile, ProfileConfig
 from engine.results import prediction_rows, score_rows, PAIR_ALLOCATION_DIAGNOSTICS, PAIR_ALLOCATION_RISKS
 from engine.dependence import availability
 from engine.data import missing
+from engine.package import REFERENCE_PRECISIONS, relation_operator
 from engine.storage import subset, validate_bundle
 
 METRICS = ("auc", "macro_f1", "accuracy", "ece", "brier", "log_loss", "macro_domain_auc", "macro_domain_f1")
@@ -33,14 +34,16 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
     if with_allocation:
         fields = (*fields, *PAIR_ALLOCATION_DIAGNOSTICS)
         controls.update(conditional=("conditional_readout_risk", None), mass=("mass_readout_risk", None))
-    checkpoints, details = set(), []
+    checkpoints, precisions, details = set(), set(), []
     for row in rows:
         checksum = row.get("checkpoint_sha256")
         if not isinstance(checksum, str) or re.fullmatch("[0-9a-f]{64}", checksum) is None:
             raise ValueError("Transport analysis requires a checkpoint SHA256 for every row")
         checkpoints.add(checksum)
-        if row.get("model_mode") != "coupled" or row.get("checkpoint_version") != "flawprint-neural-v2" or row.get("relation_operator") != "content-conditioned-reference-v2":
+        precision = row.get("reference_precision", "joint")
+        if precision not in REFERENCE_PRECISIONS or row.get("model_mode") != "coupled" or row.get("checkpoint_version") != "flawprint-neural-v2" or row.get("relation_operator") != relation_operator("coupled", precision):
             raise ValueError("Transport analysis requires explained content-conditioned coupled predictions")
+        precisions.add(precision)
         if row.get("split") != "test" or row.get("profile_overlap", False) or not isinstance(row.get(group_key), str) or not row[group_key].strip():
             raise ValueError("Transport analysis requires held-out test rows with grouping metadata")
         required = (*fields, *(key for pair in controls.values() for key in pair if key is not None))
@@ -72,7 +75,7 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
             interventions[name] = {"risk": row[risk], "prediction": decision, "risk_delta": delta, "transition": outcome}
         detail.update(remainder_bound_satisfied=bool(remainder <= bound + tolerance), remainder_bound_tolerance=float(tolerance), raw_head_risk=row["fusion_risk"], raw_head_prediction=full_prediction, interventions=interventions)
         details.append(detail)
-    if len(checkpoints) != 1:
+    if len(checkpoints) != 1 or len(precisions) != 1:
         raise ValueError("Transport analysis cannot combine different checkpoints")
     order = sorted(range(len(rows)), key=lambda index: rows[index]["id"])
     rows, details = [rows[index] for index in order], [details[index] for index in order]
@@ -104,6 +107,7 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
     return {
         "version": "flawprint-transport-analysis-v1",
         "checkpoint_sha256": next(iter(checkpoints)),
+        "reference_precision": next(iter(precisions)),
         "seed": seed, "repeats": repeats,
         "samples": len(rows), "labeled_samples": len(labeled), "label_coverage": len(labeled) / len(rows),
         "independent_groups": len({row[group_key] for row in rows}), "group_key": group_key,

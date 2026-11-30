@@ -12,7 +12,7 @@ from PIL.Image import DecompressionBombError
 from engine.storage import relative_path, resolved, same_path, read_json, write_json, read_rows, write_rows, load_bundle, digest, protect_outputs, staged_outputs
 from engine.data import normalize, missing
 from engine.provenance import source_digest
-from engine.package import configuration, configuration_record, is_builtin, NEURAL_MODES
+from engine.package import configuration, configuration_record, is_builtin, NEURAL_MODES, REFERENCE_PRECISIONS
 from engine.results import SEEDS, seed_summary
 
 def experiment_commands(args):
@@ -36,6 +36,8 @@ def experiment_commands(args):
         train = [sys.executable, "-B", "deep.py", "train", str(inputs[0]), str(inputs[1]), "--config", args.config, "--profile-config", args.profile_config, "--seed", str(seed), "--dataset", args.dataset, "--device", args.device, "--output", model.as_posix()]
         if args.mode is not None:
             train.extend(("--mode", args.mode))
+        if getattr(args, "reference_precision", None) is not None:
+            train.extend(("--reference-precision", args.reference_precision))
         predict = [sys.executable, "-B", "deep.py", "predict", str(inputs[0]), str(inputs[1]), "--model", model.as_posix(), "--split", "test", "--device", args.device, "--output", prediction.as_posix()]
         commands.append((seed, train, predict))
     protect_outputs(outputs, inputs)
@@ -64,6 +66,8 @@ def run_experiment(args):
     profile.pop("seed", None)
     if args.mode is not None:
         training["mode"] = args.mode
+    if getattr(args, "reference_precision", None) is not None:
+        training["reference_precision"] = args.reference_precision
     protocol = {"inputs": fingerprints, "source_sha256": implementation, "training": training, "profile": profile, "dataset": args.dataset, "test_identities": expected}
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     records = []
@@ -77,6 +81,8 @@ def run_experiment(args):
             raise ValueError("The selected checkpoint has a different training seed")
         if metadata.get("source_sha256") != implementation:
             raise ValueError("The selected checkpoint uses a different source implementation")
+        if metadata["config"].get("reference_precision", "joint") != training.get("reference_precision", "joint"):
+            raise ValueError("The selected checkpoint uses a different reference precision")
         subprocess.run(predict, check=True, env=environment)
         unchanged()
         rows = read_rows(directory / "predictions.jsonl")
@@ -112,6 +118,7 @@ def arguments() -> argparse.Namespace:
     training.add_argument("--profile-config", default="builtin:default")
     training.add_argument("--seed", type=int)
     training.add_argument("--mode", type=str.lower, choices=NEURAL_MODES)
+    training.add_argument("--reference-precision", type=str.lower, choices=REFERENCE_PRECISIONS)
     training.add_argument("--dataset", type=str.lower, choices=("weibo", "weibo21", "finefake"))
     training.add_argument("--output", default="./models/neural")
     training.add_argument("--state", help="Relative epoch checkpoint outside the selected model directory")
@@ -131,6 +138,7 @@ def arguments() -> argparse.Namespace:
     experiment.add_argument("--profile-config", default="builtin:default")
     experiment.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     experiment.add_argument("--mode", type=str.lower, choices=NEURAL_MODES)
+    experiment.add_argument("--reference-precision", type=str.lower, choices=REFERENCE_PRECISIONS)
     experiment.add_argument("--dataset", type=str.lower, choices=("weibo", "weibo21", "finefake"), required=True)
     experiment.add_argument("--output", default="./outputs/experiment")
     experiment.add_argument("--dry-run", action="store_true")
@@ -181,6 +189,8 @@ def main() -> None:
                 config = replace(config, seed=args.seed)
             if args.mode is not None:
                 config = replace(config, mode=args.mode)
+            if getattr(args, "reference_precision", None) is not None:
+                config = replace(config, reference_precision=args.reference_precision)
             profile = replace(ProfileConfig(**configuration(args.profile_config)), seed=config.seed)
             provenance = {"inputs": fingerprints, "configurations": {"training": configuration_record(args.config), "profile": configuration_record(args.profile_config)}, "source_sha256": source_digest(), "dataset": args.dataset, "inputs_changed_during_training": False}
             options = {}

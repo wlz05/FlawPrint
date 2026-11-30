@@ -9,6 +9,11 @@ import json
 VERSION = "FlawPrint 1.1"
 PAIR_READOUT_MODES = ("conditional", "mass")
 NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_READOUT_MODES)
+REFERENCE_PRECISIONS = ("joint", "observed")
+
+def relation_operator(mode: str, precision: str = "joint") -> str:
+    name = "pair-" + mode + "-reference-v1" if mode in PAIR_READOUT_MODES else "content-conditioned-reference-v2"
+    return name + "-observed" if precision == "observed" else name
 
 # Keep released settings available without external configuration files.
 PRESETS = {
@@ -129,6 +134,7 @@ PRESETS = {
             'target_reference': 'independent unlabeled profile rows',
             'target_labels_used_for_fitting': False,
             'relation_operator': 'content-conditioned-reference-v2',
+            'reference_precisions': list(REFERENCE_PRECISIONS),
             'fixed_checkpoint_intervention': 'deep.py predict --explain'
         }
     },
@@ -169,7 +175,8 @@ PRESETS = {
         'balanced_reference': False,
         'field_only': False,
         'unit_coordinates': False,
-        'paired': False
+        'paired': False,
+        'reference_precision': 'joint'
     },
     'quick': {
         'shrinkage': 0.15,

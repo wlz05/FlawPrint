@@ -8,7 +8,7 @@ import math
 from numbers import Real
 import torch
 from torch import nn
-from engine.package import NEURAL_MODES as MODES, PAIR_READOUT_MODES
+from engine.package import NEURAL_MODES as MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS
 
 BIASED = ("coupled", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_READOUT_MODES)
 
@@ -191,6 +191,7 @@ class NeuralConfig:
     field_only: bool = False
     unit_coordinates: bool = False
     paired: bool = False
+    reference_precision: str = "joint"
 
     def validate(self) -> None:
         integers = (self.dimension, self.heads, self.layers, self.epochs, self.batch_size, self.patience, self.seed, self.folds)
@@ -219,6 +220,8 @@ class NeuralConfig:
             raise ValueError("Shared-space pairing must be Boolean")
         if self.mode not in MODES:
             raise ValueError("Unknown neural comparison mode")
+        if self.reference_precision not in REFERENCE_PRECISIONS:
+            raise ValueError("Unknown reference precision policy")
 
 class ResidualBlock(nn.Module):
     def __init__(self, config: NeuralConfig):

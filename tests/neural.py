@@ -1383,7 +1383,7 @@ class NeuralTests(unittest.TestCase):
         fit(self.bundle, self.archive, directory.as_posix(), replace(self.config, epochs=1), self.profile, "cpu")
         count = sum(row["split"] == "test" for row in self.bundle["rows"])
         maximum = np.float32(3e38)
-        risks = [np.full(count, value, dtype=np.float32) for value in (maximum, -maximum, -maximum, -maximum)]
+        risks = [np.full(count, value, dtype=np.float32) for value in (maximum, -maximum, -maximum, -maximum, -maximum, -maximum)]
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always", RuntimeWarning)
             with patch("engine.learning.logits", side_effect=risks):
@@ -1393,6 +1393,7 @@ class NeuralTests(unittest.TestCase):
             self.assertEqual(row["potential_risk_delta"], 2 * float(maximum))
             self.assertEqual(row["query_readout_delta"], 2 * float(maximum))
             self.assertEqual(row["pair_readout_delta"], 2 * float(maximum))
+            self.assertEqual(row["pair_readout_interaction"], 2 * float(maximum))
 
     def test_inference_rejects_nonfinite_or_misaligned_batch_outputs(self) -> None:
         model = ResidualAttention({name: 4 for name in embeddings.STREAMS}, 3, self.config)
@@ -1650,6 +1651,67 @@ class NeuralTests(unittest.TestCase):
         for invalid in (None, values[0], values[:, :, :3], values.detach().bool(), torch.full_like(values, torch.inf)):
             with self.subTest(value_type=type(invalid).__name__), self.assertRaises(ValueError):
                 bounded_relation(invalid)
+
+    def test_missing_trace_marginalization_removes_phantom_pair_and_preserves_real_pair(self) -> None:
+        from engine.learning import observed_pairs
+        from scipy.stats import multivariate_normal
+        ranks = np.asarray([[.7, 1.1, 0.], [.7, 1.1, 900.], [.7, 1.1, .8], [0., 1.1, 0.], [0., 0., 0.]])
+        observed = np.asarray([[True, True, False], [True, True, False], [True, True, True], [False, True, False], [False, False, False]])
+        for correlation in (0., .25):
+            with self.subTest(correlation=correlation):
+                reference = np.asarray([[1., correlation, .5], [correlation, 1., .5], [.5, .5, 1.]])
+                legacy = (np.eye(3) - np.linalg.inv(reference))[None] * ranks[:, :, None] * ranks[:, None, :]
+                corrected = observed_pairs(reference, ranks, observed)
+                self.assertEqual(corrected[0, 0, 1] == 0., correlation == 0.)
+                self.assertEqual(abs(legacy[0, 0, 1]) < 1e-12, correlation == .25)
+                np.testing.assert_array_equal(corrected[0], corrected[1])
+                np.testing.assert_allclose(corrected[2], legacy[2], atol=1e-14)
+                np.testing.assert_array_equal(corrected[3:], 0.)
+                np.testing.assert_array_equal(corrected[0, 2], 0.)
+                np.testing.assert_array_equal(corrected[0, :, 2], 0.)
+                marginal = reference[:2, :2]
+                selected = ranks[0, :2]
+                independent = multivariate_normal.logpdf(selected, cov=np.eye(2))
+                joint = multivariate_normal.logpdf(selected, cov=marginal)
+                self.assertAlmostEqual(corrected[0].sum() - np.linalg.slogdet(marginal)[1], 2 * (joint - independent))
+
+    def test_observed_precision_train_predict_and_experiment_reuse_policy(self) -> None:
+        import deep
+        from engine.evidence import transmission
+        from engine.learning import checkpoint
+        bundle, archive = self.source_data(("train", "validation", "test"))
+        domain = bundle["rows"][0]["domain"]
+        query = indices(bundle, "test", domain)
+        bundle["observed"][query[0], 2] = False
+        bundle["observed"][query[1], 1:] = False
+        packet, profiles = prepare(bundle, archive, self.profile, 2, reference_precision="observed")
+        expected_ranks, expected_graph, expected_mask = relation(profiles[domain], subset(bundle, query), "observed")
+        np.testing.assert_array_equal(packet["graph"][query], expected_graph)
+        np.testing.assert_array_equal(packet["ranks"][query], expected_ranks)
+        np.testing.assert_array_equal(packet["trace_observed"][query], expected_mask)
+        np.testing.assert_array_equal(expected_graph[1], 0.)
+        directory = self.root / "observed"
+        config = replace(self.config, epochs=1, reference_precision="observed")
+        fit(bundle, archive, directory.as_posix(), config, self.profile, "cpu")
+        metadata = read_json(directory / "model.json")
+        self.assertEqual(checkpoint(metadata), config)
+        self.assertTrue(metadata["relation_operator"].endswith("-observed"))
+        metadata["config"]["reference_precision"] = "joint"
+        with self.assertRaisesRegex(ValueError, "relation operator"):
+            checkpoint(metadata)
+        with patch("engine.learning.relation", wraps=relation) as reader:
+            rows = predict(bundle, archive, directory.as_posix(), device="cpu", explain=True)
+        self.assertTrue(reader.called and all(call.args[-1] == "observed" for call in reader.call_args_list))
+        self.assertTrue(all(row["reference_precision"] == "observed" and np.isfinite(row["fusion_risk"]) for row in rows))
+        unlabeled = [{key: value for key, value in row.items() if key != "label"} for row in rows]
+        self.assertEqual(transmission(unlabeled, repeats=20)["reference_precision"], "observed")
+        args = ["deep.py", "experiment", "./data/physical.npz", "./data/vectors.npz", "--dataset", "weibo", "--reference-precision", "Observed", "--dry-run"]
+        with patch.object(sys, "argv", args):
+            plan = deep.run_experiment(deep.arguments())
+        self.assertEqual(plan["seeds"], [42, 52, 3047, 3407])
+        for command in plan["commands"]:
+            position = command["train"].index("--reference-precision")
+            self.assertEqual(command["train"][position + 1], "observed")
 
     def test_large_finite_pair_relations_reach_decisions_gradients_and_reload(self) -> None:
         torch.manual_seed(42)
