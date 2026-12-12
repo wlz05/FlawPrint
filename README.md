@@ -61,11 +61,11 @@ The [core operation in step 4](engine/neural.py) makes trace relations part of t
 
 Pair information contributes through the current query's trace responsibilities. The component lost by diagonal and row summaries has zero row sums: a uniform query cancels its direct contribution, while content-specific responsibilities can turn it into relative attention preferences. The diagnostics below measure retained pair energy, its local use, and the resulting whole-model response separately.
 
-## Paper Equations and Implementation
+## Equations and Implementation
 
 FlawPrint preserves **which trace pairs agree or disagree with the domain reference until the current content selects them**. BERT, MAE, and CLIP supply content nodes. DRC defines the comparison coordinates, PPE retains the pair matrix, and CET reads that matrix into content interactions. The trained news head determines its use for veracity.
 
-**DRC, paper (2)-(3).** A frozen reference pool defines midrank empirical marginals and a shrinkage correlation. Let $u_i=\widehat F_{d,i}(\varphi_i)$ and $\epsilon_d=1/(2n_d)$:
+**Domain-Referenced Coordinates (DRC).** A frozen reference pool defines midrank empirical marginals and a shrinkage correlation. Let $u_i=\widehat F_{d,i}(\varphi_i)$ and $\epsilon_d=1/(2n_d)$:
 
 ```math
 \begin{aligned}
@@ -79,7 +79,7 @@ P_d &= \widehat R_d^{-1}.
 
 [Marginals.transform](engine/copula.py) implements the frozen rank transform; [DomainProfile.fit](engine/profile.py) estimates the domain reference. Source queries use group cross-fitting, while saved references and inference follow the supplied source or independent profile roles.
 
-**PPE, paper (4)-(5).** Each observed trace pair retains its own quadratic contribution:
+**Pair-Preserving Evidence (PPE).** Each observed trace pair retains its own quadratic contribution:
 
 ```math
 \begin{aligned}
@@ -106,7 +106,7 @@ The `observed` policy uses $P^{\mathrm{obs}}$ for the pair terms while keeping t
 
 Set `--reference-precision observed` on `deep.py train` or `deep.py experiment`. Train a matched `--reference-precision joint` run on the same caches, partitions, mode and seeds. Prediction restores the policy from the checkpoint and exports it as `reference_precision`.
 
-**CET, paper (6)-(7).** Every layer and head derives responsibilities from its current content queries:
+**Content-Conditioned Evidence Transport (CET).** Every layer and head derives responsibilities from its current content queries:
 
 ```math
 \begin{aligned}
@@ -122,7 +122,7 @@ A &= \mathrm{softmax}_{\mathrm{key}}(L+\lambda B+M).
 
 [potential](engine/neural.py) implements the two-endpoint readout; [ResidualBlock](engine/neural.py) applies it before shared-value aggregation. The same operation creates content-content, content-trace, and trace-trace conditions. Responsibilities change with the layer state; the frozen reference retains the meaning of each measurement coordinate.
 
-**Retained pairs and actual updates, paper Sections 4.1-4.4.** Let $\bar G_\Sigma$ be the minimum-norm matrix with the same diagonal and row sums, and $H=\bar G-\bar G_\Sigma$. [summarize](engine/neural.py) constructs this control. The pair-only attention change uses $\delta=\lambda UHU^\top$ while holding that layer's nodes, queries, keys, values, and masks fixed:
+**Pair residuals and value updates.** Let $\bar G_\Sigma$ be the minimum-norm matrix with the same diagonal and row sums, and $H=\bar G-\bar G_\Sigma$. [summarize](engine/neural.py) constructs this control. The pair-only attention change uses $\delta=\lambda UHU^\top$ while holding that layer's nodes, queries, keys, values, and masks fixed:
 
 ```math
 \begin{aligned}
@@ -138,7 +138,7 @@ The zero-matrix case has $\eta_{\mathrm{pair}}=0$. [transport and sensitivity](e
 
 Recent [MLCCD](https://arxiv.org/html/2610.36569v1) selects task-relevant evidence from MLLM layers, [ARISE](https://arxiv.org/html/2610.36509v1) uses authentic reference geometry during continual training, and [RAEGNet](https://arxiv.org/html/2609.36902v1) models typed retrieved evidence edges. FlawPrint-CRA specifies a different readout object and use position: domain-referenced trace pairs condition current content interactions through $U\bar G U^\top$.
 
-**Supervision, paper (8).** For source batch $\mathcal S_b$ and its image-supervised subset $\mathcal A_b$, the objective uses binary cross-entropy from logits:
+**Training objective.** For source batch $\mathcal S_b$ and its image-supervised subset $\mathcal A_b$, the objective uses binary cross-entropy from logits:
 
 ```math
 \begin{aligned}
@@ -251,7 +251,7 @@ For a new machine, create its virtual environment and rerun the installation com
 
 Use these existing partition files for every run. Training seeds **42, 52, 3047, and 3407** change model initialization and training order; sample identities and partition membership stay fixed. FineFake's partition seed 3407 is separate from the training seed. The [experiment preset](engine/package.py) records the paths, label conventions, partition policy, and runtime settings.
 
-The released EANN Weibo ID dictionaries contain **5,415 training, 843 validation, and 1,465 test records**. Preserve their membership and event groups when preparing tables; event groups remain grouping variables. FineFake's **16,909 released rows** produce **10,145 training, 3,382 validation, and 3,382 test records** under this repository's fixed seed-3407 reconstruction of the paper's 60/20/20 ratio. The paper specifies the ratio, not these exact sample assignments. Keep each released row's ordinal before creating these files. The `finefake-paper-3407` contract records `id = finefake:<source_ordinal>`, `group = id`, and the existing partition role; canonical conversion retains this metadata.
+The released EANN Weibo ID dictionaries contain **5,415 training, 843 validation, and 1,465 test records**. Preserve their membership and event groups when preparing tables; event groups remain grouping variables. FineFake's **16,909 released rows** produce **10,145 training, 3,382 validation, and 3,382 test records** when this repository assigns rows using the FineFake 60/20/20 classification ratio and its fixed split seed 3407. Keep each released row's ordinal before creating these files. The `finefake-paper-3407` contract records `id = finefake:<source_ordinal>`, `group = id`, and the existing partition role; canonical conversion retains this metadata.
 
 All protocols reject cross-partition groups, text, image paths and recorded image-content hashes. FineFake's row-contract tag preserves source identities and label conventions; it grants no duplicate-content exemption. The audit stops on overlap and preserves the supplied files. New checkpoints record split-independent content identities; legacy FineFake checkpoints with split-scoped histories fail before inference. Training references, feature normalization, model selection and calibration use their declared source partitions; final test rows never fit these components.
 
@@ -276,7 +276,7 @@ Run commands from the repository root. All image, model, and output paths are re
 | `content_sha256` | Image-byte fingerprint populated by extraction |
 | `image_frame` | Explicit `0` to use the first frame of an animated or multipage image |
 | `physical_trace_disabled` | Boolean disabling image trace coordinates while retaining the image for deep encoding |
-| `benchmark_protocol` / `source_ordinal` | FineFake paper partition contract and immutable released row ordinal |
+| `benchmark_protocol` / `source_ordinal` | FineFake partition contract and immutable released row ordinal |
 
 Blank optional cells are treated as absent in CSV, TSV, Excel, and Parquet. Frame selectors and FineFake source ordinals retain integer values after conversion; Boolean selectors, fractional values, and out-of-range ordinals are rejected. The same metadata survives JSON and table round trips without changing sample IDs or partition roles.
 
@@ -504,7 +504,7 @@ What makes two queries disagree about two keys? Let $u_c$ and $u_i$ be the trace
 d_j-d_k = \lambda (u_c-u_i)^\top H (u_j-u_k).
 ```
 
-Even a large residual $H$ contributes zero to this gap when the queries read identical traces or when the keys share the same coordinates. If both distances are at most $\varepsilon$, the gap is at most $\lambda\lVert H\rVert_2\varepsilon^2$. The implementation computes $d_j-d_c$ directly from $H$ to avoid subtracting two nearly equal bias matrices.
+Even a large residual $H$ contributes zero to this gap when the queries read identical traces or when the keys share the same coordinates. If both distances are at most $\varepsilon$, the gap is at most $\lambda\lVert H\rVert_2\varepsilon^2$. With $H$ and $\lambda$ fixed, scaling both coordinate-difference vectors by $1/2$ scales the gap $d_j-d_k$ by $1/4$. The implementation computes $d_j-d_c$ directly from $H$ to avoid subtracting two nearly equal bias matrices.
 
 Let $p$ and $q$ be the summary attention rows for these queries. On their common support, moving $x$ from $q$ to $p$ earns $d^\top x$ with a local quadratic cost $\tfrac12\sum_j x_j^2/w_j$. The zero-sum optimum is $w_j g_j$.
 
