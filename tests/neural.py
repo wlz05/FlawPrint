@@ -25,7 +25,7 @@ from engine.storage import subset, write_rows, read_rows, read_json, save_bundle
 from engine.synthetic import fixture
 try:
     import torch
-    from engine.neural import NeuralConfig, ResidualAttention, ResidualBlock, potential, scramble, contrast, summarize, transport, sensitivity, regroup
+    from engine.neural import NeuralConfig, ResidualAttention, ResidualBlock, potential, scramble, contrast, summarize, transport, sensitivity, regroup, exchange
     from engine.learning import prepare, relation, fit, predict, standardize, logits, scored
 except ImportError:
     torch = None
@@ -1495,7 +1495,7 @@ class NeuralTests(unittest.TestCase):
         graph = graph + graph.transpose(-1, -2)
         mask = torch.tensor([[False, True, True, True], [False, False, False, False]])
         pairs = mask[:, :, None] & mask[:, None, :]
-        for mode in ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", "interaction"):
+        for mode in ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", "interaction", "exchange"):
             model = ResidualAttention({name: 4 for name in features}, 4, replace(self.config, mode=mode)).eval()
             expected = model(features, observed, ranks, graph, mask, explain=True)
             for value in (float("nan"), float("inf"), -float("inf")):
@@ -1806,7 +1806,7 @@ class NeuralTests(unittest.TestCase):
         import deep
         from engine.package import configuration
         for command in ("train", "experiment"):
-            for mode in ("summary", "conditional", "mass", "interaction"):
+            for mode in ("summary", "conditional", "mass", "interaction", "exchange"):
                 with self.subTest(command=command, mode=mode), patch.object(sys, "argv", ["deep.py", command, "./physical.npz", "./deep.npz", "--dataset", "weibo", "--mode", mode.capitalize()]):
                     self.assertEqual(deep.arguments().mode, mode)
         extension = configuration("builtin:experiment")["neural_extension"]
@@ -1815,6 +1815,80 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(extension["core_comparisons"]["content_readout"], ["uniform", "coupled"])
         self.assertEqual(extension["core_comparisons"]["pair_selection_and_mass"], ["summary", "conditional", "mass", "coupled"])
         self.assertEqual(extension["core_comparisons"]["pair_query_interaction"], ["summary", "interaction", "coupled"])
+        self.assertEqual(extension["core_comparisons"]["fixed_key_totals"], ["summary", "exchange"])
+
+    def test_exchange_is_the_two_row_quadratic_step_at_fixed_key_totals(self) -> None:
+        selected = torch.ones(1, 3, dtype=torch.bool)
+        summary = torch.tensor([[[[.7, .2, .1], [.1, .2, .7], [.5, .3, .2]]]], dtype=torch.float64)
+        bias = torch.tensor([[[[.8, .3, -.2], [-.8, -.3, .2], [0., 0., 0.]]]], dtype=summary.dtype)
+        tilted = (summary.log() + bias).softmax(-1)
+        self.assertGreater(float((tilted - summary).sum(-2).abs().max()), .01)
+        actual = exchange(summary, bias, selected, 2)
+        p, q = summary[0, 0, :2]
+        difference = bias[0, 0, 0] - bias[0, 0, 1]
+        # Solve the constrained quadratic independently of the closed form.
+        system = torch.ones(4, 4, dtype=summary.dtype)
+        system[:3, :3] = torch.diag(1 / p + 1 / q)
+        system[3, 3] = 0
+        solution = torch.linalg.solve(system, torch.cat((difference, difference.new_zeros(1))))
+        step = solution[:3] / (1 + (difference - solution[3]).abs().max())
+        torch.testing.assert_close(actual[0, 0, 0], p + step)
+        torch.testing.assert_close(actual[0, 0, 1], q - step)
+        torch.testing.assert_close(actual.sum(-2), summary.sum(-2))
+        torch.testing.assert_close(actual.sum(-1), summary.sum(-1))
+        self.assertGreater(float(((actual - summary) * bias).sum()), 0.)
+
+    def test_exchange_preserves_support_and_ignores_row_and_key_offsets(self) -> None:
+        generator = torch.Generator().manual_seed(3407)
+        selected = torch.tensor([[True, False, True, True, True, False], [True, False, False, False, True, True]])
+        logits = torch.randn(2, 2, 6, 6, generator=generator, dtype=torch.float64, requires_grad=True)
+        summary = logits.masked_fill(~selected[:, None, None, :], -torch.inf).softmax(-1)
+        bias = torch.randn(logits.shape, generator=generator, dtype=logits.dtype, requires_grad=True)
+        offsets = logits[:, :, :1] + logits[:, :, :, :1]
+        actual = exchange(summary, bias, selected, 4)
+        torch.testing.assert_close(exchange(summary, offsets, selected, 4), summary)
+        torch.testing.assert_close(exchange(summary, bias + offsets, selected, 4), actual)
+        torch.testing.assert_close(actual.sum(-2), summary.sum(-2))
+        torch.testing.assert_close(actual.sum(-1), summary.sum(-1))
+        torch.testing.assert_close(actual[:, :, 4:], summary[:, :, 4:])
+        torch.testing.assert_close(actual[1], summary[1])
+        self.assertTrue(torch.equal(actual > 0, summary > 0))
+        self.assertGreater(float(((actual - summary) * bias).sum().detach()), 0.)
+        actual[:, :, 0].square().sum().backward()
+        for gradient in (logits.grad, bias.grad):
+            self.assertTrue(torch.isfinite(gradient).all())
+            self.assertGreater(float(gradient.abs().sum()), 0.)
+
+    def test_exchange_handles_disjoint_and_single_key_support(self) -> None:
+        logits = torch.tensor([[[[0., -1000., -1000.], [-1000., 0., -1000.], [0., 0., -1000.]]]], requires_grad=True)
+        summary = logits.softmax(-1)
+        selected = torch.ones(1, 3, dtype=torch.bool)
+        bias = torch.arange(9, dtype=logits.dtype).reshape_as(logits).square().requires_grad_()
+        updated = exchange(summary, bias, selected, 3)
+        torch.testing.assert_close(updated, summary, atol=0, rtol=0)
+        updated.square().sum().backward()
+        self.assertTrue(torch.isfinite(logits.grad).all() and torch.isfinite(bias.grad).all())
+
+    def test_exchange_changes_the_class_logit_at_fixed_node_summaries(self) -> None:
+        torch.manual_seed(52)
+        graph = torch.tensor([[0., 1., -1., 0.], [1., 0., 0., -1.], [-1., 0., 0., 1.], [0., -1., 1., 0.]])
+        features = {name: torch.randn(1, 4).expand(2, -1) for name in embeddings.STREAMS}
+        inputs = dict(features=features, observed=torch.ones(2, 4, dtype=torch.bool), ranks=torch.ones(2, 4),
+                      graph=torch.stack((graph, -graph)), trace_observed=torch.ones(2, 4, dtype=torch.bool))
+        for field in (False, True):
+            config = replace(self.config, mode="exchange", field_only=field)
+            model = ResidualAttention({name: 4 for name in features}, 4, config).double().eval()
+            packet = {key: value.double() if torch.is_tensor(value) and value.is_floating_point() else value for key, value in inputs.items()}
+            packet["features"] = {name: value.double() for name, value in features.items()}
+            result = model(**packet, explain=True)
+            torch.testing.assert_close(result["logit"], model(**packet)["logit"])
+            self.assertTrue(torch.all(result["pair_value_transport_rms"] > 0))
+            self.assertGreater(float(result["logit"].diff().abs().detach().item()), 1e-10)
+            result["logit"].diff().backward()
+            self.assertGreater(float(model.blocks[0].strength.grad.abs()), 0.)
+            model.config = replace(config, mode="summary")
+            control = model(**packet)["logit"]
+            torch.testing.assert_close(control[0], control[1], atol=1e-14, rtol=0)
 
     def test_legal_copula_pair_residual_can_only_change_shared_content_preferences(self) -> None:
         cycle = torch.tensor([[0., 1., -1., 0.], [1., 0., 0., -1.], [-1., 0., 0., 1.], [0., -1., 1., 0.]], dtype=torch.float64)
@@ -1906,7 +1980,7 @@ class NeuralTests(unittest.TestCase):
 
     def test_pair_readout_modes_train_reload_and_reject_mismatched_metadata(self) -> None:
         from engine.learning import checkpoint
-        for mode in ("conditional", "mass", "interaction"):
+        for mode in ("conditional", "mass", "interaction", "exchange"):
             with self.subTest(mode=mode):
                 directory = self.root / mode
                 configuration = replace(self.config, epochs=1, mode=mode)
@@ -1924,8 +1998,8 @@ class NeuralTests(unittest.TestCase):
                 explained = predict(self.bundle, self.archive, directory.as_posix(), device="cpu", explain=True)
                 self.assertTrue(explained and all(row["model_mode"] == mode for row in explained))
                 self.assertEqual([row["fusion_risk"] for row in plain], [row["fusion_risk"] for row in explained])
-                if mode == "interaction":
-                    self.assertTrue(all(row["relation_operator"] == "pair-interaction-reference-v1" and np.isfinite(row["fusion_risk"]) for row in explained))
+                if mode in ("interaction", "exchange"):
+                    self.assertTrue(all(row["relation_operator"] == "pair-" + mode + "-reference-v1" and np.isfinite(row["fusion_risk"]) for row in explained))
                     continue
                 shifts = [row["pair_trace_mass_shift"] for row in explained]
                 self.assertTrue(all(0 <= shift <= 1 for shift in shifts))

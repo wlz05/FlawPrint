@@ -94,6 +94,28 @@ def regroup(masses: torch.Tensor, scores: torch.Tensor, selected: torch.Tensor, 
         groups.append(masses[..., span].sum(-1, keepdim=True) * conditional)
     return torch.cat(groups, dim=-1)
 
+def exchange(summary: torch.Tensor, direction: torch.Tensor, selected: torch.Tensor, prefix: int) -> torch.Tensor:
+    """Move attention between the class and each content row at fixed key totals."""
+    active = selected[:, None, 1:prefix, None] & selected[:, None, None, :]
+    decision = summary[:, :, :1]
+    content = summary[:, :, 1:prefix]
+    # The inverse curvature of a two-row transfer is w = p*q/(p+q).
+    tiny = torch.finfo(summary.dtype).tiny
+    overlap = decision * (content / (decision + content).clamp_min(tiny))
+    overlap = overlap.masked_fill(~active, 0)
+    difference = direction[:, :, :1] - direction[:, :, 1:prefix]
+    difference = difference.masked_fill(overlap == 0, 0)
+    # Project onto zero-sum transfers over the common support.
+    shares = overlap / overlap.sum(-1, keepdim=True).clamp_min(tiny)
+    centered = difference - (shares * difference).sum(-1, keepdim=True)
+    centered = centered.masked_fill(overlap == 0, 0)
+    # One scale per pair keeps both attention rows nonnegative.
+    step = centered / (1 + centered.abs().amax(-1, keepdim=True))
+    count = selected[:, 1:prefix].sum(-1).clamp_min(1)
+    transfer = overlap * step / count[:, None, None, None]
+    updated = decision + transfer.sum(-2, keepdim=True)
+    return torch.cat((updated, content - transfer, summary[:, :, prefix:]), dim=-2)
+
 def sensitivity(reference: torch.Tensor, direction: torch.Tensor, values: torch.Tensor, observed: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Paper (10): Delta m = Cov_p(V, delta) + R with ||R|| <= D_V L_delta^2 / 8."""
     transport(reference, reference, values, observed)
@@ -267,9 +289,10 @@ class ResidualBlock(nn.Module):
             # Use physical anchors to route semantic values only.
             selected[:, prefix:] = False
         keys = selected[:, None, None, :]
-        full = logits.masked_fill(~keys, -torch.inf).softmax(-1)
-        weights = full
-        if mode in PAIR_READOUT_MODES or mode == "coupled" and diagnostics is not None:
+        if mode != "exchange":
+            full = logits.masked_fill(~keys, -torch.inf).softmax(-1)
+            weights = full
+        if mode in (*PAIR_READOUT_MODES, "exchange") or mode == "coupled" and diagnostics is not None:
             # Use equal-summary relations to isolate the contribution of retained pairs.
             summary = summarize(relation, trace_mask)
             reduced = strength * potential(original, observed, summary, "coupled", unit=self.unit_coordinates)
@@ -279,11 +302,11 @@ class ResidualBlock(nn.Module):
                 weights = regroup(alternative, logits, selected, prefix)
             elif mode == "mass":
                 weights = regroup(full, summary_logits, selected, prefix)
+            elif mode == "exchange":
+                weights = exchange(alternative, bias - reduced, selected, prefix)
         if diagnostics is not None:
             queries = observed[:, :prefix]
-            centered = contrast(bias, selected) if bias is not None else torch.zeros_like(logits)
             pairs = (queries.sum(-1) * selected.sum(-1) * self.heads).clamp_min(1)
-            rms = (centered[:, :, :prefix].square().sum((1, 2, 3)) / pairs).sqrt()
             plain = torch.softmax(original.masked_fill(~selected[:, None, None, :], -torch.inf), dim=-1)
             transmitted = transport(weights, plain, value, selected).transpose(1, 2).reshape(batch, length, dimension)
             transmitted = torch.nn.functional.linear(transmitted, self.output.weight)
@@ -291,14 +314,21 @@ class ResidualBlock(nn.Module):
             value_rms = (transmitted[:, :prefix].square().sum((1, 2)) / updates).sqrt()
             shifts = (weights[:, :, :prefix] - plain[:, :, :prefix]).abs().sum(-1) * queries[:, None]
             variation = shifts.sum((1, 2)) / (2 * self.heads * queries.sum(-1).clamp_min(1))
-            measured = {"attention_contrast_rms": rms, "attention_shift_tv": variation, "value_transport_rms": value_rms}
-            if mode in ("coupled", *PAIR_READOUT_MODES):
+            measured = {"attention_shift_tv": variation, "value_transport_rms": value_rms}
+            if mode != "exchange":
+                centered = contrast(bias, selected) if bias is not None else torch.zeros_like(logits)
+                measured["attention_contrast_rms"] = (centered[:, :, :prefix].square().sum((1, 2, 3)) / pairs).sqrt()
+            if mode in ("coupled", "exchange", *PAIR_READOUT_MODES):
                 shift = (weights[..., prefix:].sum(-1) - alternative[..., prefix:].sum(-1)).abs()
                 measured["pair_trace_mass_shift"] = ((shift[..., :prefix] * queries[:, None]).sum((1, 2)) / (self.heads * queries.sum(-1).clamp_min(1))).clamp(0, 1)
-            if mode == "coupled":
-                difference = contrast(bias - reduced, selected)[:, :, :prefix]
+            if mode in ("coupled", "exchange"):
                 pair_update = transport(weights, alternative, value, selected).transpose(1, 2).reshape(batch, length, dimension)
                 pair_update = torch.nn.functional.linear(pair_update, self.output.weight)
+                change = (weights[:, :, :prefix] - alternative[:, :, :prefix]).abs().sum(-1) * queries[:, None]
+                measured["pair_attention_shift_tv"] = change.sum((1, 2)) / (2 * self.heads * queries.sum(-1).clamp_min(1))
+                measured["pair_value_transport_rms"] = (pair_update[:, :prefix].square().sum((1, 2)) / updates).sqrt()
+            if mode == "coupled":
+                difference = contrast(bias - reduced, selected)[:, :, :prefix]
                 conditional = regroup(alternative, logits, selected, prefix)
                 mass = regroup(full, summary_logits, selected, prefix)
                 # Average the two orders of adding selection and mass to split the value update.
@@ -313,11 +343,10 @@ class ResidualBlock(nn.Module):
                 # Bound the projected remainder with each head's projection norm.
                 projection = torch.linalg.vector_norm(self.output.weight.reshape(dimension, self.heads, self.width), dim=(0, 2))
                 remainder = (remainder * projection[None, :, None]).sum(1)
-                change = (weights[:, :, :prefix] - alternative[:, :, :prefix]).abs().sum(-1) * queries[:, None]
                 energy = relation.square().sum((1, 2))
                 fraction = (relation - summary).square().sum((1, 2)) / energy.clamp_min(torch.finfo(relation.dtype).tiny)
-                measured.update(pair_relation_fraction=fraction.clamp(0, 1), pair_contrast_rms=(difference.square().sum((1, 2, 3)) / pairs).sqrt(), pair_attention_shift_tv=change.sum((1, 2)) / (2 * self.heads * queries.sum(-1).clamp_min(1)))
-                measured["pair_value_transport_rms"] = (pair_update[:, :prefix].square().sum((1, 2)) / updates).sqrt()
+                measured["pair_relation_fraction"] = fraction.clamp(0, 1)
+                measured["pair_contrast_rms"] = (difference.square().sum((1, 2, 3)) / pairs).sqrt()
                 measured["pair_tangent_transport_rms"] = (tangent[:, :prefix].square().sum((1, 2)) / updates).sqrt()
                 # Paper (10): Measure the projected finite-strength remainder directly.
                 residual = pair_update[:, :prefix] - tangent[:, :prefix]

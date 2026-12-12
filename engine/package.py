@@ -8,7 +8,7 @@ import json
 
 VERSION = "FlawPrint 1.1"
 PAIR_READOUT_MODES = ("conditional", "mass")
-PAIR_INTERVENTION_MODES = (*PAIR_READOUT_MODES, "interaction")
+PAIR_INTERVENTION_MODES = (*PAIR_READOUT_MODES, "interaction", "exchange")
 NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_INTERVENTION_MODES)
 REFERENCE_PRECISIONS = ("joint", "observed")
 
@@ -130,7 +130,8 @@ PRESETS = {
                 'pair_information': ['summary', 'coupled'],
                 'content_readout': ['uniform', 'coupled'],
                 'pair_selection_and_mass': ['summary', 'conditional', 'mass', 'coupled'],
-                'pair_query_interaction': ['summary', 'interaction', 'coupled']
+                'pair_query_interaction': ['summary', 'interaction', 'coupled'],
+                'fixed_key_totals': ['summary', 'exchange']
             },
             'source_reference': 'group cross-fitting',
             'target_reference': 'independent unlabeled profile rows',

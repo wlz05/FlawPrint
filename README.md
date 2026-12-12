@@ -438,6 +438,7 @@ An additional independently supplied `calibration` partition enables probability
 | `conditional` | Complete relation and its summary reconstruction | Full within-group odds with summary attention mass |
 | `mass` | Complete relation and its summary reconstruction | Summary within-group odds with full attention mass |
 | `interaction` | Complete relation and its summary reconstruction | Pair bias relative to the mean class and content query |
+| `exchange` | Complete relation and its summary reconstruction | Reassign each key's existing attention between the class and content queries |
 
 Two matched comparisons isolate the core operation. `summary` versus `coupled` keeps the node summaries, current-query rule, and trainable parameter count while replacing the full relation with its minimum-norm reconstruction from the same diagonal and row sums. `uniform` versus `coupled` keeps the complete relation and ordinary content attention while changing only responsibilities in the reference map. The `unbiased` comparison additionally removes the potential.
 
@@ -492,6 +493,24 @@ s_j = \frac{1}{|\mathcal Q|}\sum_{q\in\mathcal Q}\Delta_{qj},
 For two queries $a,b$ and two available keys $j,k$, the difference $\log(A_{aj}/A_{ak})-\log(A_{bj}/A_{bk})$ is identical under the full and centered bias when the layer state is fixed. Softmax cancels each row normalizer, and subtracting $s$ shifts both queries' log odds by the same amount. The layer still aggregates its original values. This control uses the exact residual of the frozen trace reference, which differs from a learned token importance bias or a global image–text inconsistency score. [Attention bias](https://arxiv.org/html/2611.04657v1), [DMIL](https://arxiv.org/html/2611.28711v1)
 
 Use `--mode interaction` with `deep.py train` or `deep.py experiment`. Compare `summary`, `interaction`, and `coupled` with the same caches, partitions, four seeds and validation selection. The middle run tests the predictive value of differences between queries, and the last adds back the shared preference. The released default is `coupled`.
+
+### Who Uses Each Key?
+
+Centering a bias across queries can still increase the total attention a key receives after softmax. The `exchange` readout fixes that total at its summary value. A trace pair can then change the news representation only by changing which queries use the available values. The constraint applies separately to each post, layer and head at its current input.
+
+Let $p$ and $q$ be the summary attention rows for the class token and one available content token. Let $d$ be the class row of $\Delta$ minus the content row. On their common support, moving $x$ from $q$ to $p$ earns $d^\top x$ with a local quadratic cost $\tfrac12\sum_j x_j^2/w_j$. The zero-sum optimum is $w_j g_j$.
+
+```math
+\begin{aligned}
+w_j &= \frac{p_j q_j}{p_j+q_j}, \\
+g_j &= d_j - \frac{\sum_k w_k d_k}{\sum_k w_k}, \\
+x_j &= \frac{w_j g_j}{1+\lVert g\rVert_\infty}.
+\end{aligned}
+```
+
+The last line scales the optimum so both rows stay nonnegative. Each exchange adds $x$ to the class row and subtracts it from its partner. We average the resulting attention matrices over available partners. Trace queries keep their summary rows. Missing partners and disjoint supports transfer zero. A bias shared by every query cancels in $d$, and a constant row offset cancels in $g$.
+
+Run `deep.py experiment` with `--mode exchange` and `--mode summary` using the same partitions, caches and seeds. Compare class decisions and projected value changes. The per-key totals match at a fixed layer input. Later layers receive the updated representations. [Implementation](engine/neural.py) · [Exchange tests](tests/neural.py)
 
 ### Fixed-Checkpoint Intervention
 
