@@ -8,9 +8,9 @@ import math
 from numbers import Real
 import torch
 from torch import nn
-from engine.package import NEURAL_MODES as MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS
+from engine.package import NEURAL_MODES as MODES, PAIR_INTERVENTION_MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS
 
-BIASED = ("coupled", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_READOUT_MODES)
+BIASED = ("coupled", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_INTERVENTION_MODES)
 
 def bounded_relation(relation: torch.Tensor) -> torch.Tensor:
     """Paper (5): Gbar = (G / s) / (1 / s + ||G / s||_F) for safe s > 0."""
@@ -149,7 +149,7 @@ def potential(logits: torch.Tensor, observed: torch.Tensor, relation: torch.Tens
         relation = torch.diag_embed(relation.diagonal(dim1=-2, dim2=-1))
     elif mode == "shuffled":
         relation = scramble(relation, mask)
-    elif mode not in ("coupled", "uniform", *PAIR_READOUT_MODES):
+    elif mode not in ("coupled", "uniform", *PAIR_INTERVENTION_MODES):
         raise ValueError("The attention potential requires a biased comparison mode")
     # Map each content query onto its available trace anchors.
     affinity = logits[:, :, :prefix, prefix:].masked_fill(~observed[:, None, :prefix, None], 0)
@@ -165,7 +165,16 @@ def potential(logits: torch.Tensor, observed: torch.Tensor, relation: torch.Tens
         weights = weights / norm.clamp_min(torch.finfo(weights.dtype).tiny)
     anchors = torch.eye(traces, device=logits.device, dtype=logits.dtype)[None, None] * mask[:, None, :, None]
     coordinates = torch.cat((weights, anchors.expand(batch, heads, -1, -1)), dim=2)
-    return (coordinates @ relation[:, None]) @ coordinates.transpose(-1, -2)
+    keys = coordinates.transpose(-1, -2)
+    full = (coordinates @ relation[:, None]) @ keys
+    if mode == "interaction":
+        # Subtract the mean content query's residual bias from every active query.
+        remainder = relation - summarize(relation, mask)
+        count = observed[:, :prefix].sum(-1).clamp_min(1).to(logits.dtype)
+        reader = weights.sum(-2, keepdim=True) / count[:, None, None, None]
+        shared = (reader @ remainder[:, None]) @ keys
+        full = (full - shared).masked_fill(~observed[:, None, :, None], 0)
+    return full
 
 @dataclass
 class NeuralConfig:

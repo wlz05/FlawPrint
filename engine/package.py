@@ -8,11 +8,12 @@ import json
 
 VERSION = "FlawPrint 1.1"
 PAIR_READOUT_MODES = ("conditional", "mass")
-NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_READOUT_MODES)
+PAIR_INTERVENTION_MODES = (*PAIR_READOUT_MODES, "interaction")
+NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_INTERVENTION_MODES)
 REFERENCE_PRECISIONS = ("joint", "observed")
 
 def relation_operator(mode: str, precision: str = "joint") -> str:
-    name = "pair-" + mode + "-reference-v1" if mode in PAIR_READOUT_MODES else "content-conditioned-reference-v2"
+    name = "pair-" + mode + "-reference-v1" if mode in PAIR_INTERVENTION_MODES else "content-conditioned-reference-v2"
     return name + "-observed" if precision == "observed" else name
 
 # Keep released settings available without external configuration files.
@@ -128,7 +129,8 @@ PRESETS = {
             'core_comparisons': {
                 'pair_information': ['summary', 'coupled'],
                 'content_readout': ['uniform', 'coupled'],
-                'pair_selection_and_mass': ['summary', 'conditional', 'mass', 'coupled']
+                'pair_selection_and_mass': ['summary', 'conditional', 'mass', 'coupled'],
+                'pair_query_interaction': ['summary', 'interaction', 'coupled']
             },
             'source_reference': 'group cross-fitting',
             'target_reference': 'independent unlabeled profile rows',

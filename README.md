@@ -437,6 +437,7 @@ An additional independently supplied `calibration` partition enables probability
 | `coupled` | Identical to uniform | Current-query responsibilities in the reference map |
 | `conditional` | Complete relation and its summary reconstruction | Full within-group odds with summary attention mass |
 | `mass` | Complete relation and its summary reconstruction | Summary within-group odds with full attention mass |
+| `interaction` | Complete relation and its summary reconstruction | Pair bias relative to the mean class and content query |
 
 Two matched comparisons isolate the core operation. `summary` versus `coupled` keeps the node summaries, current-query rule, and trainable parameter count while replacing the full relation with its minimum-norm reconstruction from the same diagonal and row sums. `uniform` versus `coupled` keeps the complete relation and ordinary content attention while changing only responsibilities in the reference map. The `unbiased` comparison additionally removes the potential.
 
@@ -478,6 +479,19 @@ Four readouts isolate the two effects at the same layer state. Each row below us
 `conditional` preserves each group's summary mass and uses the full pair potential to select keys inside it. `mass` isolates the allocation effect. An empty group receives zero mass. With `field_only`, only the content group remains. At a fixed layer state, `conditional` then agrees with `coupled` and `mass` agrees with `summary` up to roundoff.
 
 Use `--mode conditional` or `--mode mass` with `deep.py train` or the four-seed `deep.py experiment`. For independent comparisons, use the same caches, partitions, seeds and validation selection for the four modes. Keep separate output directories for each mode.
+
+### Query-Dependent Pair Evidence
+
+An unsummarized trace pair can make every content query favor the same key. In a fixed layer and head, let $\Delta$ be the full-minus-summary bias, including the learned layer strength, and let $\mathcal Q$ contain the available class and content queries. The `interaction` mode subtracts the least-squares shared key bias from every active query before softmax.
+
+```math
+s_j = \frac{1}{|\mathcal Q|}\sum_{q\in\mathcal Q}\Delta_{qj},
+\qquad \Delta^{\mathrm{int}}_{aj} = \Delta_{aj}-s_j.
+```
+
+For two queries $a,b$ and two available keys $j,k$, the difference $\log(A_{aj}/A_{ak})-\log(A_{bj}/A_{bk})$ is identical under the full and centered bias when the layer state is fixed. Softmax cancels each row normalizer, and subtracting $s$ shifts both queries' log odds by the same amount. The layer still aggregates its original values. This control uses the exact residual of the frozen trace reference, which differs from a learned token importance bias or a global image–text inconsistency score. [Attention bias](https://arxiv.org/html/2611.04657v1), [DMIL](https://arxiv.org/html/2611.28711v1)
+
+Use `--mode interaction` with `deep.py train` or `deep.py experiment`. Compare `summary`, `interaction`, and `coupled` with the same caches, partitions, four seeds and validation selection. The middle run tests the predictive value of differences between queries, and the last adds back the shared preference. The released default is `coupled`.
 
 ### Fixed-Checkpoint Intervention
 
@@ -556,7 +570,7 @@ New checkpoints use `flawprint-neural-v2` and record the relation operator. Exis
 | Maximum text length | 128, limited by each encoder's context |
 | Projected width / heads / layers | 128 / 4 / 2 |
 | Dropout / gradient norm limit | 0.1 / 1.0 |
-| Residual-potential bound | 2.0 |
+| Residual-potential strength limit | 2.0 |
 | Source-reference group folds | 2 |
 | Optional image-loss weight | 0.1 |
 | Trace image longest / minimum side | 768 / 32 pixels |

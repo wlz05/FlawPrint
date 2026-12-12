@@ -1495,7 +1495,7 @@ class NeuralTests(unittest.TestCase):
         graph = graph + graph.transpose(-1, -2)
         mask = torch.tensor([[False, True, True, True], [False, False, False, False]])
         pairs = mask[:, :, None] & mask[:, None, :]
-        for mode in ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary"):
+        for mode in ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", "interaction"):
             model = ResidualAttention({name: 4 for name in features}, 4, replace(self.config, mode=mode)).eval()
             expected = model(features, observed, ranks, graph, mask, explain=True)
             for value in (float("nan"), float("inf"), -float("inf")):
@@ -1806,14 +1806,62 @@ class NeuralTests(unittest.TestCase):
         import deep
         from engine.package import configuration
         for command in ("train", "experiment"):
-            for mode in ("summary", "conditional", "mass"):
+            for mode in ("summary", "conditional", "mass", "interaction"):
                 with self.subTest(command=command, mode=mode), patch.object(sys, "argv", ["deep.py", command, "./physical.npz", "./deep.npz", "--dataset", "weibo", "--mode", mode.capitalize()]):
                     self.assertEqual(deep.arguments().mode, mode)
         extension = configuration("builtin:experiment")["neural_extension"]
-        self.assertTrue({"summary", "conditional", "mass"}.issubset(extension["modes"]))
+        self.assertTrue({"summary", "conditional", "mass", "interaction"}.issubset(extension["modes"]))
         self.assertEqual(extension["core_comparisons"]["pair_information"], ["summary", "coupled"])
         self.assertEqual(extension["core_comparisons"]["content_readout"], ["uniform", "coupled"])
         self.assertEqual(extension["core_comparisons"]["pair_selection_and_mass"], ["summary", "conditional", "mass", "coupled"])
+        self.assertEqual(extension["core_comparisons"]["pair_query_interaction"], ["summary", "interaction", "coupled"])
+
+    def test_legal_copula_pair_residual_can_only_change_shared_content_preferences(self) -> None:
+        cycle = torch.tensor([[0., 1., -1., 0.], [1., 0., 0., -1.], [-1., 0., 0., 1.], [0., -1., 1., 0.]], dtype=torch.float64)
+        identity = torch.eye(4, dtype=cycle.dtype)
+        covariance = torch.linalg.inv(identity - .3 * cycle)
+        scale = covariance.diagonal().sqrt()
+        correlation = covariance / (scale[:, None] * scale[None, :])
+        raw = identity - torch.linalg.inv(correlation)
+        graph = (raw / (1 + raw.norm()))[None]
+        observed = torch.ones(1, 6, dtype=torch.bool)
+        base = torch.zeros(1, 1, 6, 6, dtype=cycle.dtype)
+        base[0, 0, :2, 2:] = torch.tensor([.55, .25, .15, .05], dtype=cycle.dtype).log()
+        base[0, 0, 1, 0] = 1.
+        summary, full, interaction = ((base + potential(base, observed, graph, mode)).softmax(-1) for mode in ("summary", "coupled", "interaction"))
+        values = torch.arange(6, dtype=cycle.dtype)[:, None]
+        self.assertGreater(float((full[:, :, :2] - summary[:, :, :2]).abs().sum(-1).min()), .005)
+        self.assertGreater(float(((full - summary) @ values)[:, :, :2].abs().min()), .002)
+        torch.testing.assert_close(interaction[:, :, :2], summary[:, :, :2], atol=1e-12, rtol=0.)
+        self.assertGreater(float((interaction[:, :, 2:] - summary[:, :, 2:]).abs().amax()), .01)
+
+    def test_interaction_preserves_cross_query_odds_and_masks_the_shared_reader(self) -> None:
+        generator = torch.Generator().manual_seed(3047)
+        observed = torch.tensor([[True, True, False, True, True, True, False, True], [True, False, False, True, True, True, True, False], [True, False, False, False, False, False, False, False]])
+        raw = torch.randn(3, 5, 5, generator=generator, dtype=torch.float64, requires_grad=True)
+        logits = torch.randn(3, 2, 8, 8, generator=generator, dtype=torch.float64, requires_grad=True)
+        traces = observed[:, 3:]
+        graph = ((raw + raw.transpose(-1, -2)) / 2).masked_fill(~(traces[:, :, None] & traces[:, None, :]), torch.nan)
+        for unit in (False, True):
+            with self.subTest(unit=unit):
+                summary, full, interaction = (potential(logits, observed, graph, mode, unit) for mode in ("summary", "coupled", "interaction"))
+                active = observed[:, None, :, None] & observed[:, None, None, :]
+                expected = full - (full - summary)[:, :, :3].sum(-2, keepdim=True) / observed[:, :3].sum(-1)[:, None, None, None]
+                expected = expected.masked_fill(~active, 0)
+                torch.testing.assert_close(interaction, expected, atol=1e-12, rtol=0.)
+                torch.testing.assert_close((interaction - summary)[0, :, :2].mean(-2), torch.zeros_like(interaction[0, :, 0]), atol=1e-12, rtol=0.)
+                torch.testing.assert_close(interaction[1, :, 0], summary[1, :, 0], atol=1e-12, rtol=0.)
+                torch.testing.assert_close(interaction[2], torch.zeros_like(interaction[2]))
+                self.assertGreater(float((interaction - summary)[0, :, :2].abs().amax().detach()), .01)
+                for keys in (observed[0], observed[0] & (torch.arange(8) < 3)):
+                    full_log, interaction_log = ((logits + bias)[0, :, :2, keys].log_softmax(-1) for bias in (full, interaction))
+                    full_odds = full_log - full_log[..., :1]
+                    interaction_odds = interaction_log - interaction_log[..., :1]
+                    torch.testing.assert_close(full_odds[:, 0] - full_odds[:, 1], interaction_odds[:, 0] - interaction_odds[:, 1], atol=1e-12, rtol=0.)
+        interaction.square().sum().backward()
+        for gradient in (raw.grad, logits.grad):
+            self.assertTrue(torch.isfinite(gradient).all())
+            self.assertGreater(float(gradient.abs().sum()), 0.)
 
     def test_same_summary_pair_dispersion_moves_mass_at_equal_mean_bias(self) -> None:
         hidden = torch.tensor([[0., 1., -1., 0.], [1., 0., 0., -1.], [-1., 0., 0., 1.], [0., -1., 1., 0.]], dtype=torch.float64)[None]
@@ -1858,7 +1906,7 @@ class NeuralTests(unittest.TestCase):
 
     def test_pair_readout_modes_train_reload_and_reject_mismatched_metadata(self) -> None:
         from engine.learning import checkpoint
-        for mode in ("conditional", "mass"):
+        for mode in ("conditional", "mass", "interaction"):
             with self.subTest(mode=mode):
                 directory = self.root / mode
                 configuration = replace(self.config, epochs=1, mode=mode)
@@ -1869,10 +1917,16 @@ class NeuralTests(unittest.TestCase):
                 metadata["relation_operator"] = "content-conditioned-reference-v2"
                 with self.assertRaisesRegex(ValueError, "relation operator"):
                     checkpoint(metadata)
+                metadata["version"] = "flawprint-neural-v1"
+                with self.assertRaisesRegex(ValueError, "legacy checkpoint"):
+                    checkpoint(metadata)
                 plain = predict(self.bundle, self.archive, directory.as_posix(), device="cpu")
                 explained = predict(self.bundle, self.archive, directory.as_posix(), device="cpu", explain=True)
                 self.assertTrue(explained and all(row["model_mode"] == mode for row in explained))
                 self.assertEqual([row["fusion_risk"] for row in plain], [row["fusion_risk"] for row in explained])
+                if mode == "interaction":
+                    self.assertTrue(all(row["relation_operator"] == "pair-interaction-reference-v1" and np.isfinite(row["fusion_risk"]) for row in explained))
+                    continue
                 shifts = [row["pair_trace_mass_shift"] for row in explained]
                 self.assertTrue(all(0 <= shift <= 1 for shift in shifts))
                 if mode == "conditional":

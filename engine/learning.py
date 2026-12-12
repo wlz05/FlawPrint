@@ -24,7 +24,7 @@ from engine.data import audit_splits, SPLITS, SPLIT_ALIASES
 from engine.lineage import collect, ensure_disjoint, components
 from engine.metrics import binary
 from engine.neural import NeuralConfig, ResidualAttention, BIASED
-from engine.package import PAIR_READOUT_MODES, REFERENCE_PRECISIONS, relation_operator
+from engine.package import PAIR_INTERVENTION_MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS, relation_operator
 from engine.profile import DomainProfile, ProfileConfig
 from engine.provenance import source_digest
 from engine.results import ATTENTION_DIAGNOSTICS, UNIT_ATTENTION_DIAGNOSTICS
@@ -345,7 +345,7 @@ def checkpoint(metadata: dict) -> NeuralConfig:
     config.validate()
     if metadata["version"] == "flawprint-neural-v2" and metadata.get("relation_operator") != relation_operator(config.mode, config.reference_precision):
         raise ValueError("The neural checkpoint relation operator does not match its configuration")
-    if metadata["version"] == "flawprint-neural-v1" and (config.mode in PAIR_READOUT_MODES or config.reference_precision != "joint"):
+    if metadata["version"] == "flawprint-neural-v1" and (config.mode in PAIR_INTERVENTION_MODES or config.reference_precision != "joint"):
         raise ValueError("The legacy checkpoint schema does not support the configured pair operator")
     ensure_disjoint([], metadata["fit_history"])
     apply_calibration([], metadata["calibration"])
