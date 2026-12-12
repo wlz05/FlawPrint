@@ -1838,6 +1838,92 @@ class NeuralTests(unittest.TestCase):
         torch.testing.assert_close(actual.sum(-1), summary.sum(-1))
         self.assertGreater(float(((actual - summary) * bias).sum()), 0.)
 
+    def test_contracted_exchange_resolves_small_pairs_before_subtracting_scores(self) -> None:
+        from engine.neural import anchors, differences
+        generator = torch.Generator().manual_seed(52)
+        logits = torch.randn(1, 2, 7, 7, generator=generator)
+        mask = torch.ones(1, 7, dtype=torch.bool)
+        cycle = torch.tensor([[0., 1., -1., 0.], [1., 0., 0., -1.], [-1., 0., 0., 1.], [0., -1., 1., 0.]])
+        graph = (.4 * torch.eye(4) + 1e-10 * cycle)[None]
+        summary = summarize(graph, mask[:, 3:])
+        def dense(dtype):
+            full = potential(logits.to(dtype), mask, graph.to(dtype), "coupled")
+            base = potential(logits.to(dtype), mask, summary.to(dtype), "coupled")
+            delta = full - base
+            rows = delta[:, :, :1] - delta[:, :, 1:3]
+            return rows - rows[:, :, :, :1]
+        direct = differences(anchors(logits, mask, 3, False), graph - summary, 3)
+        target = dense(torch.float64)
+        self.assertGreater(float(target.abs().max()), 1e-12)
+        self.assertEqual(float(dense(torch.float32).abs().max()), 0.)
+        torch.testing.assert_close(direct.double(), target, rtol=1e-5, atol=2e-16)
+
+    def test_exchange_matches_dense_scores_and_gradients_with_missing_anchors(self) -> None:
+        from engine.neural import anchors, differences
+        generator = torch.Generator().manual_seed(3047)
+        logits = torch.randn(3, 2, 8, 8, generator=generator, dtype=torch.float64, requires_grad=True)
+        mask = torch.ones(3, 8, dtype=torch.bool)
+        mask[0, 1] = False
+        mask[1, -2:] = False
+        mask[2, 3:] = False
+        raw = torch.randn(3, 5, 5, generator=generator, dtype=logits.dtype, requires_grad=True)
+        graph = raw + raw.transpose(-1, -2)
+        summary = summarize(graph, mask[:, 3:])
+        for unit in (True, False):
+            full = potential(logits, mask, graph, "coupled", unit)
+            reduced = potential(logits, mask, summary, "coupled", unit)
+            direct = differences(anchors(logits, mask, 3, unit), graph - summary, 3)
+            for field in (True, False):
+                selected = mask.clone()
+                if field:
+                    selected[:, 3:] = False
+                base = (logits + reduced).masked_fill(~selected[:, None, None, :], -torch.inf).softmax(-1)
+                actual = exchange(base, direct, selected, 3)
+                expected = exchange(base, full - reduced, selected, 3)
+                torch.testing.assert_close(actual, expected, rtol=0, atol=1e-14)
+                torch.testing.assert_close(actual[1:], base[1:], rtol=0, atol=0)
+                backward = exchange(base, -direct, selected, 3)
+                torch.testing.assert_close((actual + backward) / 2, base, rtol=0, atol=1e-15)
+                self.assertTrue(torch.all(backward >= 0))
+                gradients = [torch.autograd.grad(value.square().sum(), (logits, raw), retain_graph=True) for value in (actual, expected)]
+                torch.testing.assert_close(*gradients, rtol=0, atol=1e-13)
+
+    def test_last_exchange_replays_only_the_final_block_with_opposite_residuals(self) -> None:
+        torch.manual_seed(3407)
+        features = {name: torch.randn(3, 4, dtype=torch.float64) for name in embeddings.STREAMS}
+        raw = torch.randn(3, 5, 5, dtype=torch.float64)
+        traces = torch.ones(3, 5, dtype=torch.bool)
+        traces[1, 3:] = False
+        traces[2] = False
+        observed = torch.ones(3, 4, dtype=torch.bool)
+        observed[0, 1] = False
+        packet = dict(features=features, observed=observed, ranks=raw[:, 0], graph=raw + raw.transpose(-1, -2), trace_observed=traces)
+        for field in (True, False):
+            config = replace(self.config, layers=3, dropout=.3, field_only=field, unit_coordinates=field)
+            model = ResidualAttention({name: 4 for name in features}, 5, config).double().eval()
+            layer = model.blocks[-1]
+            captured = []
+            handle = layer.register_forward_pre_hook(lambda module, args: captured.append(args[:3]))
+            try:
+                output = model(**packet, explain=True)
+            finally:
+                handle.remove()
+            self.assertEqual(len(captured), 1)
+            tokens, available, graph = captured[0]
+            summary = summarize(graph, traces)
+            # Replay the final block with H, zero and -H from its actual input.
+            cases = (("last_exchange_risk", graph), ("last_summary_risk", summary), ("last_reverse_risk", 2 * summary - graph))
+            for name, relation in cases:
+                state = layer(tokens, available, relation, "exchange")
+                expected = model.classifier(state[:, 0]).squeeze(-1)
+                torch.testing.assert_close(output[name], expected, rtol=0, atol=1e-13)
+                torch.testing.assert_close(output[name][1:], output["last_summary_risk"][1:], rtol=0, atol=0)
+            gap = output["last_exchange_risk"][0] - output["last_reverse_risk"][0]
+            self.assertGreater(float(gap.abs().detach()), 1e-12)
+            plain = model(**packet)
+            torch.testing.assert_close(output["logit"], plain["logit"], rtol=0, atol=0)
+            self.assertNotIn("last_summary_risk", plain)
+
     def test_exchange_preserves_support_and_ignores_row_and_key_offsets(self) -> None:
         generator = torch.Generator().manual_seed(3407)
         selected = torch.tensor([[True, False, True, True, True, False], [True, False, False, False, True, True]])
@@ -2581,6 +2667,8 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(analysis["remainder_check"]["violations"], 0)
         self.assertIn("selection_vs_summary", analysis["comparisons"])
         self.assertIn("mass_vs_summary", analysis["comparisons"])
+        self.assertIn("exchange_vs_reverse", analysis["comparisons"])
+        self.assertIn("exchange_vs_last_summary", analysis["comparisons"])
         row = next(item for item in analysis["rows"] if item["id"] == expected[0]["id"])
         self.assertAlmostEqual(row["pair_readout"]["interaction"], expected[0]["pair_readout_interaction"])
         incomplete = [dict(item) for item in expected]

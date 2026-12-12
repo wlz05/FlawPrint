@@ -27,7 +27,7 @@ from engine.neural import NeuralConfig, ResidualAttention, BIASED
 from engine.package import PAIR_INTERVENTION_MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS, relation_operator
 from engine.profile import DomainProfile, ProfileConfig
 from engine.provenance import source_digest
-from engine.results import ATTENTION_DIAGNOSTICS, UNIT_ATTENTION_DIAGNOSTICS
+from engine.results import ATTENTION_DIAGNOSTICS, UNIT_ATTENTION_DIAGNOSTICS, EXCHANGE_RISKS
 from engine.storage import relative_path, resolved, subset, read_json, write_json, validate_bundle, digest, native, atomic_stream, protect_outputs
 from engine.traces import NAMES
 
@@ -279,12 +279,16 @@ def logits(model: ResidualAttention, packet: dict, indices: list[int], device: s
                 raise ValueError("Neural inference requires one finite risk per selected sample")
             values.append(risk)
             if diagnostics is not None:
-                for name in ATTENTION_DIAGNOSTICS:
+                if any(name in output for name in EXCHANGE_RISKS) and not all(name in output for name in EXCHANGE_RISKS):
+                    raise ValueError("Last-layer exchange requires all three signed risks")
+                for name in (*ATTENTION_DIAGNOSTICS, *EXCHANGE_RISKS):
                     if name in output:
                         if not isinstance(output[name], torch.Tensor):
                             raise ValueError("Neural diagnostics require tensors: " + name)
                         value = output[name].detach().cpu().numpy()
-                        if value.shape != risk.shape or value.dtype.kind != "f" or not np.isfinite(value).all() or np.any(value < 0) or name in UNIT_ATTENTION_DIAGNOSTICS and np.any(value > 1):
+                        if value.shape != risk.shape or value.dtype.kind != "f" or not np.isfinite(value).all():
+                            raise ValueError("Neural diagnostics require finite aligned values: " + name)
+                        if name in ATTENTION_DIAGNOSTICS and np.any(value < 0) or name in UNIT_ATTENTION_DIAGNOSTICS and np.any(value > 1):
                             raise ValueError("Neural diagnostics require finite aligned values: " + name)
                         measurements.setdefault(name, []).append(value)
     if diagnostics is not None:
@@ -821,6 +825,9 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
             if readouts:
                 conditional, mass = (float(readouts[mode][index]) for mode in PAIR_READOUT_MODES)
                 row.update(conditional_readout_risk=conditional, mass_readout_risk=mass, pair_readout_interaction=float(risks[index]) - conditional - mass + float(summarized[index]))
+            for name in EXCHANGE_RISKS:
+                if name in measurements:
+                    row[name] = float(measurements[name][index])
             for name in ATTENTION_DIAGNOSTICS:
                 row[name] = float(measurements[name][index]) if name in measurements else None
             row["intervention_scope"] = "Fixed checkpoint and inputs; local attention contrasts and matched whole-model readouts"

@@ -498,7 +498,15 @@ Use `--mode interaction` with `deep.py train` or `deep.py experiment`. Compare `
 
 Centering a bias across queries can still increase the total attention a key receives after softmax. The `exchange` readout fixes that total at its summary value. A trace pair can then change the news representation only by changing which queries use the available values. The constraint applies separately to each post, layer and head at its current input.
 
-Let $p$ and $q$ be the summary attention rows for the class token and one available content token. Let $d$ be the class row of $\Delta$ minus the content row. On their common support, moving $x$ from $q$ to $p$ earns $d^\top x$ with a local quadratic cost $\tfrac12\sum_j x_j^2/w_j$. The zero-sum optimum is $w_j g_j$.
+What makes two queries disagree about two keys? Let $u_c$ and $u_i$ be the trace coordinates of the class token and one content token. Write $d_j=\Delta_{cj}-\Delta_{ij}$ for their difference in pair bias at key $j$. Only the gap between keys matters for a zero-sum exchange.
+
+```math
+d_j-d_k = \lambda (u_c-u_i)^\top H (u_j-u_k).
+```
+
+Even a large residual $H$ contributes zero to this gap when the queries read identical traces or when the keys share the same coordinates. If both distances are at most $\varepsilon$, the gap is at most $\lambda\lVert H\rVert_2\varepsilon^2$. The implementation computes $d_j-d_c$ directly from $H$ to avoid subtracting two nearly equal bias matrices.
+
+Let $p$ and $q$ be the summary attention rows for these queries. On their common support, moving $x$ from $q$ to $p$ earns $d^\top x$ with a local quadratic cost $\tfrac12\sum_j x_j^2/w_j$. The zero-sum optimum is $w_j g_j$.
 
 ```math
 \begin{aligned}
@@ -539,8 +547,21 @@ python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/n
 | `pair_selection_transport_rms` / `pair_mass_transport_rms` | Projected RMS of the selection and mass components of the local pair update |
 | `conditional_readout_risk` / `mass_readout_risk` | Whole-model logits under each isolated pair readout |
 | `pair_readout_interaction` | Full logit minus conditional and mass logits plus the summary logit |
+| `last_summary_risk` | Final block with summary attention and the original input from earlier blocks |
+| `last_exchange_risk` / `last_reverse_risk` | The same final block with equal and opposite exchanges |
 
-Local measurements average the available class and content queries. The selection and mass vectors sum to the full pair update before taking RMS. Each component averages the two orders of introducing its effect, using the same projected values. Coupled checkpoints run five diagnostic forwards covering potential off, uniform responsibility, summary reconstruction, conditional selection and mass. These forwards share input nodes and weights and recompute hidden states. Probabilities and prediction sets use the original model risk. Inapplicable diagnostics export missing values.
+Local measurements average the available class and content queries. The selection and mass vectors sum to the full pair update before taking RMS. Each component averages the two orders of introducing its effect, using the same projected values. Coupled checkpoints run five diagnostic forwards covering potential off, uniform responsibility, summary reconstruction, conditional selection and mass. These forwards share input nodes and weights and recompute hidden states. Probabilities and prediction sets use the original model risk.
+
+**Does the direction matter?** A coupled checkpoint also reads the last class token three ways in one pass. The previous blocks, values and classifier stay fixed. Let $\ell_0$ be the logit at the summary row $p$ and $\ell_\pm$ the logits at $p\pm\bar x$, where $\bar x$ is the mean transfer across available partners. Both signs preserve every key total when each partner takes the opposite change.
+
+```math
+\begin{aligned}
+\mathrm{odd} &= (\ell_+ - \ell_-)/2, \\
+\mathrm{even} &= (\ell_+ + \ell_-)/2 - \ell_0.
+\end{aligned}
+```
+
+The odd term changes sign with the exchange. The even term captures the logit change shared by both directions. Their sum recovers $\ell_+-\ell_0$. The whole-model `summary_readout_risk` replaces the relation in every block and can differ from $\ell_0$.
 
 Connect those measurements to individual news decisions with:
 
@@ -548,7 +569,7 @@ Connect those measurements to individual news decisions with:
 python -B research.py transport ./outputs/neural42/intervention.jsonl --dataset weibo --scope real --group-key group --repeats 1000 --seed 42 --output ./outputs/neural42/transport.json
 ```
 
-This CPU analysis reads the explained predictions from one coupled checkpoint. It retains every input ID, reports label coverage and checks the measured projected remainder against its bound. With the four pair readouts, it records per-ID changes from summary to conditional and mass, and their interaction at the news logit. Labeled rows produce rescued, harmed and net-corrected counts with event-group paired bootstrap intervals. Older exports retain their original summary, uniform and potential-off comparisons.
+This CPU analysis reads the explained predictions from one coupled checkpoint. It retains every input ID, reports label coverage and checks the measured projected remainder against its bound. With the four pair readouts, it records per-ID changes from summary to conditional and mass, and their interaction at the news logit. `exchange_vs_reverse` compares forward exchange with an equally large move in the opposite direction. `exchange_vs_last_summary` compares the same forward exchange with no movement. Labeled rows produce rescued, harmed and net-corrected counts with event-group paired bootstrap intervals. Older exports retain their original comparisons.
 
 All intervention decisions use the same raw news-head threshold, $\hat y=\mathbb{1}[\ell\ge0]$. The normalized accuracy change is:
 

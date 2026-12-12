@@ -11,7 +11,7 @@ from engine.experiment import indices
 from engine.metrics import evaluate, binary
 from engine.copula import Marginals, correlation, score, positive_matrix
 from engine.profile import DomainProfile, ProfileConfig
-from engine.results import prediction_rows, score_rows, PAIR_ALLOCATION_DIAGNOSTICS, PAIR_ALLOCATION_RISKS
+from engine.results import prediction_rows, score_rows, PAIR_ALLOCATION_DIAGNOSTICS, PAIR_ALLOCATION_RISKS, EXCHANGE_RISKS
 from engine.dependence import availability
 from engine.data import missing
 from engine.package import REFERENCE_PRECISIONS, relation_operator
@@ -31,6 +31,7 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
     controls = {"summary": ("summary_readout_risk", "pair_readout_delta"), "uniform": ("uniform_readout_risk", "query_readout_delta"), "potential_off": ("potential_disabled_risk", "potential_risk_delta")}
     allocation_fields = (*PAIR_ALLOCATION_DIAGNOSTICS, *PAIR_ALLOCATION_RISKS)
     with_allocation = any(row.get(key) is not None for row in rows for key in allocation_fields)
+    with_exchange = any(row.get(key) is not None for row in rows for key in EXCHANGE_RISKS)
     if with_allocation:
         fields = (*fields, *PAIR_ALLOCATION_DIAGNOSTICS)
         controls.update(conditional=("conditional_readout_risk", None), mass=("mass_readout_risk", None))
@@ -47,6 +48,8 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
         if row.get("split") != "test" or row.get("profile_overlap", False) or not isinstance(row.get(group_key), str) or not row[group_key].strip():
             raise ValueError("Transport analysis requires held-out test rows with grouping metadata")
         required = (*fields, *(key for pair in controls.values() for key in pair if key is not None))
+        if with_exchange:
+            required = (*required, *EXCHANGE_RISKS)
         if any(row.get(key) is None for key in required):
             raise ValueError("Transport analysis requires complete --explain diagnostics")
         for name, (risk, difference) in controls.items():
@@ -56,6 +59,14 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
         remainder, bound = row["pair_transport_remainder_rms"], row["pair_transport_remainder_bound"]
         tolerance = 32.0 * float(np.finfo(np.float32).eps) * (1 + bound)
         detail = {key: row[key] for key in ("id", "domain", "group", "label", *fields) if key in row}
+        if with_exchange:
+            center, forward, reverse = (row[key] for key in EXCHANGE_RISKS)
+            # Separate direction from the response shared by both signs.
+            odd = forward / 2 - reverse / 2
+            even = forward / 2 + reverse / 2 - center
+            if not np.isfinite(even):
+                raise ValueError("The last-layer exchange response must be finite")
+            detail["last_exchange"] = {"summary": center, "forward": forward, "reverse": reverse, "odd": odd, "even": even}
         if with_allocation:
             summary = row["summary_readout_risk"]
             conditional, mass = row["conditional_readout_risk"], row["mass_readout_risk"]
@@ -91,6 +102,9 @@ def transmission(records: list[dict], repeats: int = 1000, seed: int = 42, group
     contrasts = {name: (risk, "fusion_risk") for name, (risk, _) in controls.items()}
     if with_allocation:
         contrasts.update(selection_vs_summary=("summary_readout_risk", "conditional_readout_risk"), mass_vs_summary=("summary_readout_risk", "mass_readout_risk"))
+    if with_exchange:
+        center, forward, reverse = EXCHANGE_RISKS
+        contrasts.update(exchange_vs_reverse=(reverse, forward), exchange_vs_last_summary=(center, forward))
     comparisons = {}
     for name, (baseline, candidate) in contrasts.items():
         reference, intervention = raw_head(baseline), raw_head(candidate)

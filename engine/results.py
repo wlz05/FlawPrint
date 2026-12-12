@@ -9,10 +9,11 @@ from engine.data import boolean, identifier, missing, ordinal, portable_image, S
 from engine.storage import parse_json
 
 PAIR_ALLOCATION_RISKS = ("conditional_readout_risk", "mass_readout_risk", "pair_readout_interaction")
+EXCHANGE_RISKS = ("last_summary_risk", "last_exchange_risk", "last_reverse_risk")
 PAIR_ALLOCATION_DIAGNOSTICS = ("pair_trace_mass_shift", "pair_selection_transport_rms", "pair_mass_transport_rms")
 ATTENTION_DIAGNOSTICS = ("attention_contrast_rms", "attention_shift_tv", "pair_relation_fraction", "pair_contrast_rms", "pair_attention_shift_tv", "value_transport_rms", "pair_value_transport_rms", "pair_tangent_transport_rms", "pair_transport_remainder_rms", "pair_transport_remainder_bound", *PAIR_ALLOCATION_DIAGNOSTICS)
 UNIT_ATTENTION_DIAGNOSTICS = ("attention_shift_tv", "pair_relation_fraction", "pair_attention_shift_tv", "pair_trace_mass_shift")
-NUMBERS = ("label", "prediction", "probability", "fusion_risk", "physical_risk", "physical_evidence", "copula_risk", "copula_score", "semantic_logit", "sign_score", "sign_conflict_ratio", "observed_fraction", "potential_disabled_risk", "potential_risk_delta", "uniform_readout_risk", "query_readout_delta", "summary_readout_risk", "pair_readout_delta", *PAIR_ALLOCATION_RISKS, *ATTENTION_DIAGNOSTICS)
+NUMBERS = ("label", "prediction", "probability", "fusion_risk", "physical_risk", "physical_evidence", "copula_risk", "copula_score", "semantic_logit", "sign_score", "sign_conflict_ratio", "observed_fraction", "potential_disabled_risk", "potential_risk_delta", "uniform_readout_risk", "query_readout_delta", "summary_readout_risk", "pair_readout_delta", *PAIR_ALLOCATION_RISKS, *EXCHANGE_RISKS, *ATTENTION_DIAGNOSTICS)
 BOOLEANS = ("abstain", "probability_calibrated", "profile_overlap", "physical_available", "has_image", "physical_trace_disabled", "patch_signs_valid_after_attack", "physical_manipulated", "narrative_false", "physical_reference_available", "embedding_protocol_verified")
 STRUCTURES = {"prediction_set": list, "physical_gate_reasons": list, "physical_power_screen": dict, "routing_policy": dict, "copula_explanation": dict, "sign_explanation": list}
 

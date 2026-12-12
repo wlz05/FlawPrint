@@ -76,6 +76,29 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transmission([], repeats=20)
 
+    def test_last_exchange_reports_direction_separately_from_shared_motion(self) -> None:
+        rows = self.explained()
+        self.assertNotIn("exchange_vs_reverse", transmission(rows, repeats=20)["comparisons"])
+        for row in rows:
+            sign = 2 * row["label"] - 1
+            row.update(last_summary_risk=.25, last_exchange_risk=sign + .5, last_reverse_risk=-sign + .5)
+        result = transmission(rows, repeats=20)
+        forward = result["comparisons"]["exchange_vs_reverse"]["transitions"]
+        self.assertEqual((forward["rescued"], forward["harmed"]), (16, 0))
+        self.assertEqual(result["comparisons"]["exchange_vs_last_summary"]["transitions"]["net_corrected"], 8)
+        for item in result["rows"]:
+            detail = item["last_exchange"]
+            self.assertEqual(detail["odd"], 2 * item["label"] - 1)
+            self.assertEqual(detail["even"], .25)
+        for row in rows:
+            row.pop("label")
+        unlabeled = transmission(rows, repeats=20)
+        self.assertIsNone(unlabeled["comparisons"]["exchange_vs_reverse"])
+        self.assertEqual(unlabeled["rows"][0]["last_exchange"], result["rows"][0]["last_exchange"])
+        rows[0].pop("last_reverse_risk")
+        with self.assertRaisesRegex(ValueError, "complete --explain"):
+            transmission(rows, repeats=20)
+
     def test_transport_analysis_roundtrips_and_runs_through_the_public_cli(self) -> None:
         import research
         rows = self.explained()
