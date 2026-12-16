@@ -2,7 +2,7 @@
 
 **FlawPrint-CRA** uses trace relations selected by the current news content to condition its multimodal interactions. A frozen domain reference defines the trace-pair matrix; current queries read it through $B = U\bar G U^\top$, and shared value vectors carry the resulting content update.
 
-The deterministic FlawPrint baseline achieves **state-of-the-art performance on Weibo, Weibo21, and FineFake**. The content-conditioned CRA results are recorded separately. Experiment settings use a **single NVIDIA GeForce RTX 4090** and seeds **42, 52, 3047, and 3407**.
+The experiment configuration uses a **single NVIDIA GeForce RTX 4090**.
 
 ## Method Chain
 
@@ -167,7 +167,7 @@ python -B -m unittest discover -s tests -p neural.py -k frozen_rank_reference -k
 | CET to the news head | Identical content and node summaries with different pair structure can change logits and decisions; news BCE reaches relation strength and Q/K/V; saved weights reproduce the updated result |
 | Image supervision | Recorded image inputs, observed visual streams and manipulation labels jointly define the source auxiliary subset |
 
-These are CPU implementation controls. The experimental configuration remains one NVIDIA GeForce RTX 4090 with training seeds 42, 52, 3047 and 3407.
+These are CPU implementation controls. The experimental configuration remains one NVIDIA GeForce RTX 4090.
 
 ## Project Structure
 
@@ -200,7 +200,6 @@ FlawPrint/
 | Deep learning | PyTorch >=2.2; Transformers >=4.40, <6 |
 | Table input | pandas >=2.2, <4; PyArrow >=15, <30; openpyxl >=3.1, <4; xlrd >=2, <3 |
 | GPU | Single NVIDIA GeForce RTX 4090 |
-| Seeds | 42, 52, 3047, 3407 |
 
 The server training environment uses Python 3.12.3, PyTorch 2.12.1+cu130, and Transformers 4.57.6. Keep the encoder checkpoints, processors, and preprocessing settings fixed when comparing runs.
 
@@ -247,11 +246,11 @@ For a new machine, create its virtual environment and rerun the installation com
 |---|---|---|---|
 | [Weibo](https://doi.org/10.1145/3123266.3123454) | 9 | `./data/train_origin.csv`, `./data/val_origin.csv`, `./data/test_origin.csv` | Prepared benchmark partitions |
 | [Weibo21](https://github.com/kennqiang/MDFEND-Weibo21) | 9 | `./weibo21/train_datasets.xlsx`, `./weibo21/val_datasets.xlsx`, `./weibo21/test_datasets.xlsx` | Prepared MDFEND-Weibo21 partitions |
-| [FineFake](https://github.com/Accuser907/FineFake) | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Label-stratified 60% / 20% / 20%, partition seed 3407 |
+| [FineFake](https://github.com/Accuser907/FineFake) | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Label-stratified 60% / 20% / 20% |
 
-Use these existing partition files for every run. Training seeds **42, 52, 3047, and 3407** change model initialization and training order; sample identities and partition membership stay fixed. FineFake's partition seed 3407 is separate from the training seed. The [experiment preset](engine/package.py) records the paths, label conventions, partition policy, and runtime settings.
+Use these existing partition files for every run. Training seeds change model initialization and training order; sample identities and partition membership stay fixed. FineFake uses a separate fixed partition seed. The [experiment preset](engine/package.py) records the paths, label conventions, partition policy, and runtime settings.
 
-The released EANN Weibo ID dictionaries contain **5,415 training, 843 validation, and 1,465 test records**. Preserve their membership and event groups when preparing tables; event groups remain grouping variables. FineFake's **16,909 released rows** produce **10,145 training, 3,382 validation, and 3,382 test records** when this repository assigns rows using the FineFake 60/20/20 classification ratio and its fixed split seed 3407. Keep each released row's ordinal before creating these files. The `finefake-paper-3407` contract records `id = finefake:<source_ordinal>`, `group = id`, and the existing partition role; canonical conversion retains this metadata.
+The released EANN Weibo ID dictionaries contain **5,415 training, 843 validation, and 1,465 test records**. Preserve their membership and event groups when preparing tables; event groups remain grouping variables. FineFake's **16,909 released rows** produce **10,145 training, 3,382 validation, and 3,382 test records** when this repository assigns rows using the FineFake 60/20/20 classification ratio and a fixed split seed. Keep each released row's ordinal before creating these files. The FineFake partition contract records `id = finefake:<source_ordinal>`, `group = id`, and the existing partition role; canonical conversion retains this metadata.
 
 All protocols reject cross-partition groups, text, image paths and recorded image-content hashes. FineFake's row-contract tag preserves source identities and label conventions; it grants no duplicate-content exemption. The audit stops on overlap and preserves the supplied files. New checkpoints record split-independent content identities; legacy FineFake checkpoints with split-scoped histories fail before inference. Training references, feature normalization, model selection and calibration use their declared source partitions; final test rows never fit these components.
 
@@ -304,7 +303,7 @@ Use the corresponding files from the dataset table for Weibo21 and FineFake. Con
 
 CSV input defaults to UTF-8-SIG; select `--encoding gb18030` for a file saved in that encoding. When annotations contain image filenames, set `--image-root ./data/images`. Custom tables can select columns explicitly, for example `--text-column content --image-column image_path --domain-column category`. Use `python -B convert.py --help` for the complete mapping options.
 
-Configuration defaults are built in. Use `--config builtin:default` for standard profiling, `--config builtin:quick` for the synthetic check, and `--config builtin:seed42` for the corresponding experiment seed. Neural training defaults to `builtin:neural`. Dataset conversion selects `builtin:weibo`, `builtin:weibo21`, or `builtin:finefake` through `--mapping`; the mappings declare the released label direction explicitly. A custom relative JSON path remains supported for each configuration option.
+Configuration defaults are built in. Use `--config builtin:default` for standard profiling, `--config builtin:quick` for the synthetic check. Neural training defaults to `builtin:neural`. Dataset conversion selects `builtin:weibo`, `builtin:weibo21`, or `builtin:finefake` through `--mapping`; the mappings declare the released label direction explicitly. A custom relative JSON path remains supported for each configuration option.
 
 ## Pretrained Encoders
 
@@ -368,39 +367,33 @@ Resumption aligns deep-cache vectors by sample ID before checking their identity
 Keep the `.pt` or `.pth` state file outside the selected model directory. A fresh run requires a new state file; resumption reads the existing file. Move the state, repository, caches, and configurations together when changing machines. Prediction uses the published model directory independently of the training-state file. Without `--state`, an interrupted run restarts at epoch 1. The complete selected checkpoint is published as one directory; a failed final rename restores a pre-existing empty destination.
 
 ```bash
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 42 --device cuda:0 --state ./outputs/resumable42/progress.pt --output ./models/resumable42
+python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --device cuda:0 --state ./outputs/resumable/progress.pt --output ./models/resumable
 ```
 
 After an interruption, resume the saved run with:
 
 ```bash
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 42 --device cuda:0 --state ./outputs/resumable42/progress.pt --resume --output ./models/resumable42
+python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --device cuda:0 --state ./outputs/resumable/progress.pt --resume --output ./models/resumable
 ```
 
 For the standard run without an epoch-state file:
 
 ```bash
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --config builtin:neural --profile-config builtin:default --seed 42 --mode coupled --device cuda:0 --output ./models/neural42
-python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural42 --split test --device cuda:0 --output ./outputs/neural42/predictions.jsonl
+python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --config builtin:neural --profile-config builtin:default --mode coupled --device cuda:0 --output ./models/neural
+python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural --split test --device cuda:0 --output ./outputs/neural/predictions.jsonl
 ```
 
-Run the complete **42, 52, 3047, 3407** experiment automatically:
+Run the full four-seed experiment with the built-in settings.
 
 ```bash
-python -B deep.py experiment ./data/features.npz ./data/deep.npz --dataset weibo --seeds 42 52 3047 3407 --mode coupled --device cuda:0 --output ./outputs/experiment
+python -B deep.py experiment ./data/features.npz ./data/deep.npz --dataset weibo --mode coupled --device cuda:0 --output ./outputs/experiment
 ```
 
-`experiment` defaults to these four seeds and runs each seed's training and selected-checkpoint test separately. `--dry-run` prints the commands. Each `seed<seed>/` directory contains the model, test predictions, the metric report, and `result.json`. `summary.json` stores individual seed metrics in `byseed` and metric means and sample standard deviations in `metrics`. The final mean is `(score42 + score52 + score3047 + score3407) / 4`; sample standard deviation uses denominator three. Metrics are calculated separately for each seed before averaging, with equal seed weights. Missing seeds or different input hashes or test identities prevent aggregation. A metric undefined for any seed retains an undefined overall mean. Use a fresh experiment directory for each dataset and model mode.
+`experiment` defaults to the built-in four-seed grid and runs each seed's training and selected-checkpoint test separately. `--dry-run` prints the commands. Each `seed<seed>/` directory contains the model, test predictions, the metric report, and `result.json`. `summary.json` stores individual seed metrics in `byseed` and metric means and sample standard deviations in `metrics`. Sample standard deviation uses denominator three. Metrics are calculated separately for each seed before averaging, with equal seed weights. Missing seeds or different input hashes or test identities prevent aggregation. A metric undefined for any seed retains an undefined overall mean. Use a fresh experiment directory for each dataset and model mode.
 
 The experiment fixes the Python source fingerprint before the first seed and checks it around every training and prediction run. Each selected checkpoint must carry that same fingerprint. Editing the implementation during the experiment stops the run before publishing a mixed-version average; completed seed records retain their original implementation identity.
 
-The single-run `train --seed` and `predict` commands remain available. Run the other experiment seeds with separate model directories:
-
-```bash
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 52 --mode coupled --output ./models/neural52
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 3047 --mode coupled --output ./models/neural3047
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 3407 --mode coupled --output ./models/neural3407
-```
+Use `train --seed` for an individual run and select a separate output directory for each model.
 
 Use `--dataset weibo21` or `--dataset finefake` with that dataset's prepared caches for the other benchmarks. Predict each selected checkpoint on the same test identities and report mean and sample standard deviation across the four seeds. The model directory stores `parameters.pt`, `model.json`, `profiles/`, and CLI `provenance.json`. Metadata records the run seed, settings, partition counts, encoder protocol, and input hashes. Labeled test predictions produce a `.report.json` metric file. The standard three-partition workflow outputs the news-head decision and sigmoid probability. An additional supplied `calibration` partition enables probability calibration and prediction sets as a separate evaluation option.
 
@@ -442,11 +435,11 @@ An additional independently supplied `calibration` partition enables probability
 
 Two matched comparisons isolate the core operation. `summary` versus `coupled` keeps the node summaries, current-query rule, and trainable parameter count while replacing the full relation with its minimum-norm reconstruction from the same diagonal and row sums. `uniform` versus `coupled` keeps the complete relation and ordinary content attention while changing only responsibilities in the reference map. The `unbiased` comparison additionally removes the potential.
 
-Train the two controls from the same caches and repeat each with seeds 42, 52, 3047, and 3407:
+Train both controls from the same caches. Repeat each condition over the same seed set and save each model in a separate directory.
 
 ```bash
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 42 --mode summary --device cuda:0 --output ./models/summary42
-python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --seed 42 --mode uniform --device cuda:0 --output ./models/uniform42
+python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --mode summary --device cuda:0 --output ./models/summary
+python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --mode uniform --device cuda:0 --output ./models/uniform
 ```
 
 Additional controls are `independent` (ranks only), `concat` (MLP over summary tokens), `broadcast` (the earlier row-summary operator), `diagonal` (diagonal-only potential), and `shuffled` (permuted relation identities). Use a fresh model directory for each mode and retain the same encoder caches, source supervision, split identities, and training budget. Keep auxiliary image supervision identical and report actual parameter counts.
@@ -523,7 +516,7 @@ Run `deep.py experiment` with `--mode exchange` and `--mode summary` using the s
 ### Fixed-Checkpoint Intervention
 
 ```bash
-python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural42 --split test --device cuda:0 --explain --output ./outputs/neural42/intervention.jsonl
+python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural --split test --device cuda:0 --explain --output ./outputs/neural/intervention.jsonl
 ```
 
 `--explain` records how the saved model uses its reference while keeping the original prediction and calibration:
@@ -566,7 +559,7 @@ The odd term changes sign with the exchange. The even term captures the logit ch
 Connect those measurements to individual news decisions with:
 
 ```bash
-python -B research.py transport ./outputs/neural42/intervention.jsonl --dataset weibo --scope real --group-key group --repeats 1000 --seed 42 --output ./outputs/neural42/transport.json
+python -B research.py transport ./outputs/neural/intervention.jsonl --dataset weibo --scope real --group-key group --repeats 1000 --output ./outputs/neural/transport.json
 ```
 
 This CPU analysis reads the explained predictions from one coupled checkpoint. It retains every input ID, reports label coverage and checks the measured projected remainder against its bound. With the four pair readouts, it records per-ID changes from summary to conditional and mass, and their interaction at the news logit. `exchange_vs_reverse` compares forward exchange with an equally large move in the opposite direction. `exchange_vs_last_summary` compares the same forward exchange with no movement. Labeled rows produce rescued, harmed and net-corrected counts with event-group paired bootstrap intervals. Older exports retain their original comparisons.
@@ -602,7 +595,7 @@ New checkpoints use `flawprint-neural-v2` and record the relation operator. Exis
 
 | Setting | Value |
 |---|---|
-| GPU / seeds | Single RTX 4090 / 42, 52, 3047, 3407 |
+| GPU | Single RTX 4090 |
 | Maximum epochs / batch size | 50 / 64 |
 | Optimizer / learning rate / weight decay | [AdamW](https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html) / 0.0001 / 0.01 |
 | Learning-rate schedule | Constant |
@@ -628,8 +621,8 @@ Report Accuracy and classwise Precision, Recall, and F1 alongside macro F1 and R
 The original trace/copula scoring and external semantic fusion remain available. Verify the core pipeline with a synthetic fixture:
 
 ```bash
-python -B main.py fixture --seed 42 --per-split 24 --output ./data/fixture.npz
-python -B main.py benchmark ./data/fixture.npz --config builtin:quick --seeds 42 --bootstrap 25 --ablations --output ./outputs/smoke
+python -B main.py fixture --per-split 24 --output ./data/fixture.npz
+python -B main.py benchmark ./data/fixture.npz --config builtin:quick --bootstrap 25 --ablations --output ./outputs/smoke
 ```
 
 Provide frozen news logits increasing toward fake news, join by exact identity, and benchmark:
@@ -641,19 +634,19 @@ Provide frozen news logits increasing toward fake news, join by exact identity, 
 ```bash
 python -B main.py join ./data/manifest.jsonl ./data/semantic.jsonl --score-key logit --output ./data/semantic_manifest.jsonl
 python -B main.py extract ./data/semantic_manifest.jsonl --output ./data/semantic_features.npz
-python -B main.py benchmark ./data/semantic_features.npz --dataset weibo --config builtin:default --seeds 42 52 3047 3407 --ablations --output ./outputs/deterministic
+python -B main.py benchmark ./data/semantic_features.npz --dataset weibo --config builtin:default --ablations --output ./outputs/deterministic
 ```
 
-`main.py benchmark` defaults to seeds **42, 52, 3047, and 3407**. Each seed fits its own profiles and controls, evaluates the same fixed test identities, and writes predictions, calibration, `report.json`, `provenance.json`, and `result.json` under `seed<seed>/`. The output root's `summary.json` retains all seed metrics in `byseed` and their equal-weight means and sample standard deviations in `metrics`, including keys such as `physical_full.accuracy`. Each metric is computed separately per seed before averaging. Bootstrap intervals remain in the individual seed reports.
+`main.py benchmark` defaults to four independent runs. Each seed fits its own profiles and controls, evaluates the same fixed test identities, and writes predictions, calibration, `report.json`, `provenance.json`, and `result.json` under `seed<seed>/`. The output root's `summary.json` retains all seed metrics in `byseed` and their equal-weight means and sample standard deviations in `metrics`, including keys such as `physical_full.accuracy`. Each metric is computed separately per seed before averaging. Bootstrap intervals remain in the individual seed reports.
 
-Use a fresh or empty output directory. The input archive, configuration, source implementation, method set, and test identities must stay consistent across seeds. An interrupted or inconsistent run does not publish a final mean; completed seed files remain available. Undefined metrics retain an undefined mean. `--config` selects the shared profile settings, and `--seeds` supplies each run's seed, overriding a seed embedded in the preset. `--seeds 42` explicitly selects a single debug run and records a seed count of one. Data partitions remain fixed.
+Use a fresh or empty output directory. The input archive, configuration, source implementation, method set, and test identities must stay consistent across seeds. An interrupted or inconsistent run does not publish a final mean; completed seed files remain available. Undefined metrics retain an undefined mean. `--config` selects the shared profile settings, and `--seeds` supplies each run's seed, overriding a seed embedded in the preset. A single seed supplied through `--seeds` explicitly selects a single debug run and records a seed count of one. Data partitions remain fixed.
 
 Built-in controls include TraceLR, MarginalNB, SingleTrace, CharTFIDF, GaussianNovelty, FrozenSemantic, TraceRBF, ImageRBF, and both RBF fusion variants. Deterministic FlawPrint variants are `copula_only`, `sign_only`, `physical_full`, and `flawprint_fusion`.
 
 ```bash
-python -B main.py profile ./data/semantic_features.npz --domain Politics --split train --config builtin:seed42 --output ./models/politics.json
+python -B main.py profile ./data/semantic_features.npz --domain Politics --split train --config builtin:default --output ./models/politics.json
 python -B main.py predict ./data/semantic_features.npz --profile ./models/politics.json --domain Politics --split test --fusion --explain --output ./outputs/deterministic.jsonl
-python -B main.py evaluate ./outputs/deterministic.jsonl --seed 42 --output ./outputs/evaluation.json
+python -B main.py evaluate ./outputs/deterministic.jsonl --output ./outputs/evaluation.json
 ```
 
 `copula_score` and `physical_evidence` increase toward reference support. `physical_risk`, `semantic_logit`, and `fusion_risk` increase toward fake news. Deterministic fusion takes the larger available risk; CRA uses its trained joint head. `main.py deploy` and `main.py calibrate` provide deterministic routing and separate source calibration.
@@ -683,8 +676,8 @@ python -B deep.py --help
 python -B research.py channels --help
 python -B research.py filtering --help
 python -B study.py propagation --help
-python -B main.py theory --seed 42 --output ./outputs/theory.json
-python -B main.py invariance --seed 42 --output ./outputs/invariance.json
+python -B main.py theory --output ./outputs/theory.json
+python -B main.py invariance --output ./outputs/invariance.json
 ```
 
 The [regression suite](tests/) runs through [test.py](test.py) and covers data conversion, cached encoders, training, checkpoint reload, inference, and the comparison modes.
