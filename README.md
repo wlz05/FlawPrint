@@ -383,7 +383,7 @@ python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --co
 python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural --split test --device cuda:0 --output ./outputs/neural/predictions.jsonl
 ```
 
-Run the full four-seed experiment with the built-in settings.
+Use the built-in settings to run the experiment with four random seeds.
 
 ```bash
 python -B deep.py experiment ./data/features.npz ./data/deep.npz --dataset weibo --mode coupled --device cuda:0 --output ./outputs/experiment
