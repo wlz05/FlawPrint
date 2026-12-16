@@ -383,19 +383,19 @@ python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --co
 python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural --split test --device cuda:0 --output ./outputs/neural/predictions.jsonl
 ```
 
-Use the built-in settings to run the experiment with four random seeds.
+Use the built-in settings to run the experiment with random seeds.
 
 ```bash
 python -B deep.py experiment ./data/features.npz ./data/deep.npz --dataset weibo --mode coupled --device cuda:0 --output ./outputs/experiment
 ```
 
-`experiment` defaults to the built-in four-seed grid and runs each seed's training and selected-checkpoint test separately. `--dry-run` prints the commands. Each `seed<seed>/` directory contains the model, test predictions, the metric report, and `result.json`. `summary.json` stores individual seed metrics in `byseed` and metric means and sample standard deviations in `metrics`. Sample standard deviation uses denominator three. Metrics are calculated separately for each seed before averaging, with equal seed weights. Missing seeds or different input hashes or test identities prevent aggregation. A metric undefined for any seed retains an undefined overall mean. Use a fresh experiment directory for each dataset and model mode.
+`experiment` defaults to the built-in seed grid and runs each seed's training and selected-checkpoint test separately. `--dry-run` prints the commands. Each `seed<seed>/` directory contains the model, test predictions, the metric report, and `result.json`. `summary.json` stores individual seed metrics in `byseed` and metric means and sample standard deviations in `metrics`. Metrics are calculated separately for each seed before averaging, with equal seed weights. Missing seeds or different input hashes or test identities prevent aggregation. A metric undefined for any seed retains an undefined overall mean. Use a fresh experiment directory for each dataset and model mode.
 
 The experiment fixes the Python source fingerprint before the first seed and checks it around every training and prediction run. Each selected checkpoint must carry that same fingerprint. Editing the implementation during the experiment stops the run before publishing a mixed-version average; completed seed records retain their original implementation identity.
 
 Use `train --seed` for an individual run and select a separate output directory for each model.
 
-Use `--dataset weibo21` or `--dataset finefake` with that dataset's prepared caches for the other benchmarks. Predict each selected checkpoint on the same test identities and report mean and sample standard deviation across the four seeds. The model directory stores `parameters.pt`, `model.json`, `profiles/`, and CLI `provenance.json`. Metadata records the run seed, settings, partition counts, encoder protocol, and input hashes. Labeled test predictions produce a `.report.json` metric file. The standard three-partition workflow outputs the news-head decision and sigmoid probability. An additional supplied `calibration` partition enables probability calibration and prediction sets as a separate evaluation option.
+Use `--dataset weibo21` or `--dataset finefake` with that dataset's prepared caches for the other benchmarks. Predict each selected checkpoint on the same test identities and report mean and sample standard deviation across seeds. The model directory stores `parameters.pt`, `model.json`, `profiles/`, and CLI `provenance.json`. Metadata records the run seed, settings, partition counts, encoder protocol, and input hashes. Labeled test predictions produce a `.report.json` metric file. The standard three-partition workflow outputs the news-head decision and sigmoid probability. An additional supplied `calibration` partition enables probability calibration and prediction sets as a separate evaluation option.
 
 To move an experiment, copy the source, both feature archives, and the complete trained model directory, including `model.json`, `parameters.pt`, and `profiles/`. Keep image paths and the dataset layout relative to the repository root, then run commands from the copied root with the new relative model and cache paths. Prediction reads the cached vectors and saved references without loading the pretrained encoders or the original training input files. Copy complete encoder files when extracting features on the new machine; links into another machine's model cache are not portable. Both slash styles are accepted for relative CLI paths. Use `--device cpu` for a CPU run or `--device cuda:0` for the experiment GPU.
 
@@ -472,7 +472,7 @@ Four readouts isolate the two effects at the same layer state. Each row below us
 
 `conditional` preserves each group's summary mass and uses the full pair potential to select keys inside it. `mass` isolates the allocation effect. An empty group receives zero mass. With `field_only`, only the content group remains. At a fixed layer state, `conditional` then agrees with `coupled` and `mass` agrees with `summary` up to roundoff.
 
-Use `--mode conditional` or `--mode mass` with `deep.py train` or the four-seed `deep.py experiment`. For independent comparisons, use the same caches, partitions, seeds and validation selection for the four modes. Keep separate output directories for each mode.
+Use `--mode conditional` or `--mode mass` with `deep.py train` or `deep.py experiment`. For independent comparisons, use the same caches, partitions, seeds and validation selection for the four modes. Keep separate output directories for each mode.
 
 ### Query-Dependent Pair Evidence
 
@@ -485,7 +485,7 @@ s_j = \frac{1}{|\mathcal Q|}\sum_{q\in\mathcal Q}\Delta_{qj},
 
 For two queries $a,b$ and two available keys $j,k$, the difference $\log(A_{aj}/A_{ak})-\log(A_{bj}/A_{bk})$ is identical under the full and centered bias when the layer state is fixed. Softmax cancels each row normalizer, and subtracting $s$ shifts both queries' log odds by the same amount. The layer still aggregates its original values. This control uses the exact residual of the frozen trace reference, which differs from a learned token importance bias or a global image–text inconsistency score. [Attention bias](https://arxiv.org/html/2611.04657v1), [DMIL](https://arxiv.org/html/2611.28711v1)
 
-Use `--mode interaction` with `deep.py train` or `deep.py experiment`. Compare `summary`, `interaction`, and `coupled` with the same caches, partitions, four seeds and validation selection. The middle run tests the predictive value of differences between queries, and the last adds back the shared preference. The released default is `coupled`.
+Use `--mode interaction` with `deep.py train` or `deep.py experiment`. Compare `summary`, `interaction`, and `coupled` with the same caches, partitions, seed set, and validation selection. The middle run tests the predictive value of differences between queries, and the last adds back the shared preference. The released default is `coupled`.
 
 ### Who Uses Each Key?
 
@@ -573,7 +573,7 @@ All intervention decisions use the same raw news-head threshold, $\hat y=\mathbb
 
 Probability calibration and abstention remain part of their separately exported evaluation flow. Unknown labels retain their mechanism measurements and contribute to total coverage. Mixed checkpoints, missing diagnostics and inconsistent risk differences are rejected.
 
-The remainder check reports the numerical tolerance $32\epsilon_{\mathrm{float32}}(1+b_{\mathrm{rem}})$ per row. It measures local finite-strength error after projection; whole-model risk changes come from the separate intervention forwards. Independently trained summary/coupled and uniform/coupled comparisons continue to use the four-seed experiment and paired comparison commands.
+The remainder check reports the numerical tolerance $32\epsilon_{\mathrm{float32}}(1+b_{\mathrm{rem}})$ per row. It measures local finite-strength error after projection; whole-model risk changes come from the separate intervention forwards. Independently trained summary/coupled and uniform/coupled comparisons continue to use the experiment and paired comparison commands.
 
 Coupled checkpoints report the full set of pair diagnostics. Conditional and mass checkpoints report their local shift in trace mass relative to the summary readout. Local comparisons reuse the current Q/K/V tensors and masks. Retained matrix energy, local value updates and whole-model corrections measure different stages of the readout.
 
@@ -637,7 +637,7 @@ python -B main.py extract ./data/semantic_manifest.jsonl --output ./data/semanti
 python -B main.py benchmark ./data/semantic_features.npz --dataset weibo --config builtin:default --ablations --output ./outputs/deterministic
 ```
 
-`main.py benchmark` defaults to four independent runs. Each seed fits its own profiles and controls, evaluates the same fixed test identities, and writes predictions, calibration, `report.json`, `provenance.json`, and `result.json` under `seed<seed>/`. The output root's `summary.json` retains all seed metrics in `byseed` and their equal-weight means and sample standard deviations in `metrics`, including keys such as `physical_full.accuracy`. Each metric is computed separately per seed before averaging. Bootstrap intervals remain in the individual seed reports.
+`main.py benchmark` runs each configured seed independently. Each seed fits its own profiles and controls, evaluates the same fixed test identities, and writes predictions, calibration, `report.json`, `provenance.json`, and `result.json` under `seed<seed>/`. The output root's `summary.json` retains all seed metrics in `byseed` and their equal-weight means and sample standard deviations in `metrics`, including keys such as `physical_full.accuracy`. Each metric is computed separately per seed before averaging. Bootstrap intervals remain in the individual seed reports.
 
 Use a fresh or empty output directory. The input archive, configuration, source implementation, method set, and test identities must stay consistent across seeds. An interrupted or inconsistent run does not publish a final mean; completed seed files remain available. Undefined metrics retain an undefined mean. `--config` selects the shared profile settings, and `--seeds` supplies each run's seed, overriding a seed embedded in the preset. A single seed supplied through `--seeds` explicitly selects a single debug run and records a seed count of one. Data partitions remain fixed.
 
