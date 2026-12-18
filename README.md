@@ -71,8 +71,8 @@ FlawPrint preserves **which trace pairs agree or disagree with the domain refere
 \begin{aligned}
 z_i &= \Phi^{-1}\!\left[
   \mathrm{clip}\!\left(u_i,\epsilon_d,1-\epsilon_d\right)
-\right], \\
-\widehat R_d &= (1-\rho)\mathrm{Corr}(Z_d)+\rho I, \\
+\right], \\[2pt]
+\widehat R_d &= (1-\rho)\mathrm{Corr}(Z_d)+\rho I, \\[2pt]
 P_d &= \widehat R_d^{-1}.
 \end{aligned}
 ```
@@ -83,8 +83,8 @@ P_d &= \widehat R_d^{-1}.
 
 ```math
 \begin{aligned}
-G_{ij} &= o_i o_j(\delta_{ij}-P_{d,ij})z_i z_j, \\
-\bar G &= \frac{G}{1+\lVert G\rVert_F}, \\
+G_{ij} &= o_i o_j(\delta_{ij}-P_{d,ij})z_i z_j, \\[2pt]
+\bar G &= \frac{G}{1+\lVert G\rVert_F}, \\[2pt]
 c_i &= \frac{1}{\sqrt D}\sum_j\bar G_{ij}.
 \end{aligned}
 ```
@@ -97,7 +97,7 @@ c_i &= \frac{1}{\sqrt D}\sum_j\bar G_{ij}.
 
 ```math
 \begin{aligned}
-P^{\mathrm{obs}} &= (\widehat R_{OO})^{-1}, \\
+P^{\mathrm{obs}} &= (\widehat R_{OO})^{-1}, \\[2pt]
                  &= P_{OO}-P_{OM}P_{MM}^{-1}P_{MO}.
 \end{aligned}
 ```
@@ -110,12 +110,12 @@ Set `--reference-precision observed` on `deep.py train` or `deep.py experiment`.
 
 ```math
 \begin{aligned}
-\alpha_{ai} &= \mathrm{softmax}_{i\in\mathcal O}(L_{a,\tau_i}), \\
+\alpha_{ai} &= \mathrm{softmax}_{i\in\mathcal O}(L_{a,\tau_i}), \\[2pt]
 U &= \begin{bmatrix}
-  \alpha \\
+  \alpha \\[2pt]
   \mathrm{diag}(o)
-\end{bmatrix}, \\
-B &= U\bar G U^\top, \\
+\end{bmatrix}, \\[2pt]
+B &= U\bar G U^\top, \\[2pt]
 A &= \mathrm{softmax}_{\mathrm{key}}(L+\lambda B+M).
 \end{aligned}
 ```
@@ -126,10 +126,10 @@ A &= \mathrm{softmax}_{\mathrm{key}}(L+\lambda B+M).
 
 ```math
 \begin{aligned}
-\eta_{\mathrm{pair}} &= \frac{\lVert H\rVert_F^2}{\lVert\bar G\rVert_F^2}, \\
-\Delta m &= (A-A_\Sigma)V, \\
-S &= \mathrm{Cov}_{A_\Sigma}(V,\delta), \\
-\Delta m &= S+R, \\
+\eta_{\mathrm{pair}} &= \frac{\lVert H\rVert_F^2}{\lVert\bar G\rVert_F^2}, \\[2pt]
+\Delta m &= (A-A_\Sigma)V, \\[2pt]
+S &= \mathrm{Cov}_{A_\Sigma}(V,\delta), \\[2pt]
+\Delta m &= S+R, \\[2pt]
 \lVert R\rVert_2 &\le \frac{D_V L_\delta^2}{8}.
 \end{aligned}
 ```
@@ -144,7 +144,7 @@ Recent [MLCCD](https://arxiv.org/html/2610.36569v1) selects task-relevant eviden
 \begin{aligned}
 \mathcal L
 &= \frac{1}{|\mathcal S_b|}\sum_{n\in\mathcal S_b}
-   \mathrm{BCE}(\ell_n,y_n) \\
+   \mathrm{BCE}(\ell_n,y_n) \\[2pt]
 &\quad + \beta\frac{1}{|\mathcal A_b|}\sum_{n\in\mathcal A_b}
    \mathrm{BCE}(\ell^I_n,a_n).
 \end{aligned}
@@ -456,7 +456,7 @@ The full pair potential can move attention toward trace keys even when its avera
 
 ```math
 \begin{aligned}
-Z_g &= \mathbb E_{j\sim p_g}[e^{\delta_j}], \\
+Z_g &= \mathbb E_{j\sim p_g}[e^{\delta_j}], \\[2pt]
 w_g^{\mathrm{full}} &= \frac{w_gZ_g}{\sum_h w_hZ_h}.
 \end{aligned}
 ```
@@ -505,8 +505,8 @@ Let $p$ and $q$ be the summary attention rows for these queries. On their common
 
 ```math
 \begin{aligned}
-w_j &= \frac{p_j q_j}{p_j+q_j}, \\
-g_j &= d_j - \frac{\sum_k w_k d_k}{\sum_k w_k}, \\
+w_j &= \frac{p_j q_j}{p_j+q_j}, \\[2pt]
+g_j &= d_j - \frac{\sum_k w_k d_k}{\sum_k w_k}, \\[2pt]
 x_j &= \frac{w_j g_j}{1+\lVert g\rVert_\infty}.
 \end{aligned}
 ```
@@ -551,7 +551,7 @@ Local measurements average the available class and content queries. The selectio
 
 ```math
 \begin{aligned}
-\mathrm{odd} &= (\ell_+ - \ell_-)/2, \\
+\mathrm{odd} &= (\ell_+ - \ell_-)/2, \\[2pt]
 \mathrm{even} &= (\ell_+ + \ell_-)/2 - \ell_0.
 \end{aligned}
 ```
