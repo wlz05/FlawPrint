@@ -229,7 +229,7 @@ python -B doctor.py --semantic --tables --output ./outputs/environment.json --fr
 python -B test.py
 ```
 
-Use the activation command for your shell. The first installation command supplies the deterministic pipeline, the second adds deep learning, and the third adds Excel and Parquet readers. Trace profiling runs on CPU; deep extraction and training use `cuda:0` by default. Unavailable CUDA devices fail before training with an explicit message; use `--device cpu` for CPU execution.
+Use the activation command for your shell. The first installation command supplies the deterministic pipeline, the second adds deep learning, and the third adds Excel and Parquet readers. Trace profiling runs on CPU. Deep extraction and training default to the first visible CUDA device (`cuda:0`). Use `--device cpu` for CPU execution. An unavailable CUDA device produces an error before training.
 
 Parquet input uses the [PyArrow engine](https://pandas.pydata.org/docs/reference/api/pandas.read_parquet.html) explicitly. Run the following check with the same Python interpreter used for conversion and training:
 
