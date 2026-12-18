@@ -230,6 +230,21 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit_splits(rows)
 
+    def test_missing_groups_preserve_shared_event_ids(self) -> None:
+        rows = normalize([{"id": "a", "event_id": "event", "group": None, "split": "train"},
+                          {"id": "b", "event_id": "event", "group": " ", "split": "test"}])
+        with self.assertRaisesRegex(ValueError, "Cross-split leakage"):
+            audit_splits(rows)
+
+    def test_cached_text_cannot_cross_partitions(self) -> None:
+        rows = normalize([{"id": "a", "text": "Shared news", "split": "train"},
+                          {"id": "b", "text_sha256": text_fingerprint("Shared news"), "split": "test"}])
+        with self.assertRaisesRegex(ValueError, "Cross-split leakage"):
+            audit_splits(rows)
+        rows[1]["text"] = "Different news"
+        with self.assertRaisesRegex(ValueError, "fingerprints"):
+            audit_splits(rows)
+
     def test_content_leakage_is_rejected(self) -> None:
         rows = copy.deepcopy(self.bundle["rows"])
         rows[0]["content_sha256"] = "same"

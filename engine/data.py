@@ -139,7 +139,7 @@ def normalize(rows: list[dict], image_root: str = ".", label_convention: str = "
             row["source_ordinal"] = ordinal(row["source_ordinal"], 16908, "source_ordinal")
         row["id"] = sample_id
         row["platform"] = "unknown" if missing(row.get("platform")) else str(row["platform"]).strip()
-        row["group"] = identifier(row.get("group", row.get("event_id"))) or sample_id
+        row["group"] = identifier(row.get("group")) or identifier(row.get("event_id")) or sample_id
         split = "unspecified" if missing(row.get("split")) else str(row["split"]).strip().casefold()
         row["split"] = SPLIT_ALIASES.get(split, split)
         if row["split"] not in (*SPLITS, "unspecified"):
@@ -227,6 +227,7 @@ def partition(rows: list[dict], target_domains: list[str], seed: int = 42, profi
     return result
 
 def audit_splits(rows: list[dict], check_files: bool = False) -> dict:
+    from engine.lineage import evidence
     namespaces = [row_namespace(row) for row in rows]
     if any(namespaces) and not all(namespaces):
         raise ValueError("Strict and paper-protocol rows cannot share a benchmark")
@@ -236,7 +237,7 @@ def audit_splits(rows: list[dict], check_files: bool = False) -> dict:
     for row in rows:
         split = row["split"]
         groups[str(row.get("group", row["id"]))].add(split)
-        text_hash = text_fingerprint(row.get("text"))
+        text_hash = evidence(row, "text_sha256")
         if text_hash is not None:
             texts[text_hash].add(split)
         if row.get("image"):
