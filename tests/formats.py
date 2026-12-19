@@ -22,7 +22,10 @@ from engine.provenance import conventions, manuscript_status, source_digest, sou
 from engine.storage import read_rows, write_rows, read_json, write_json, write_csv, resolved
 from engine.traces import TraceConfig, extract_one
 from engine.experiment import bundle_digest
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 from engine.validation import preflight
 
 class FormatTests(unittest.TestCase):

@@ -23,7 +23,10 @@ from engine.provenance import conventions, manuscript_title
 from engine.results import prediction_rows
 from engine.storage import read_json, write_json, read_rows, write_rows, same_path, subset
 from engine.stream import adapt, pool
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 from engine.lineage import collect, merge, disjoint, ensure_disjoint
 
 class BoundaryTests(unittest.TestCase):

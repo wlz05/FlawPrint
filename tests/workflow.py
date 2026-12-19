@@ -15,7 +15,10 @@ from engine.storage import relative_path, save_bundle, load_bundle, subset
 from engine.data import normalize, partition, audit_splits, join_predictions, text_fingerprint
 from engine.traces import NAMES, TraceConfig, extract_one
 from engine.storage import read_json, write_json
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 from engine.profile import DomainProfile, ProfileConfig
 from engine.conformal import Platt, calibrate_rows, apply_calibration, fuse
 from engine.experiment import benchmark, indices
@@ -171,7 +174,7 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot contain input"):
             command_benchmark(args)
 
-    def test_benchmark_real_fixture_keeps_four_independent_reports(self):
+    def test_benchmark_keeps_four_independent_reports(self):
         from main import command_benchmark
         args = self.benchmark_args()
         with patch("engine.experiment.METHODS", []):
@@ -183,6 +186,19 @@ class WorkflowTests(unittest.TestCase):
             directory = Path(args.output) / ("seed" + str(seed))
             self.assertTrue((directory / "predictions" / "physical_full.jsonl").is_file())
             self.assertTrue((directory / "calibration.json").is_file())
+
+    def test_generated_inputs_rejected_before_conversion_or_training(self):
+        from engine.formats import Conversion, convert_records
+        from engine.storage import validate_bundle
+        for field in ("platform", "source_type", "data_source"):
+            row = self.bundle["rows"][0]
+            previous = row.get(field)
+            row[field] = " Synthetic "
+            for check in (lambda: normalize([row]), lambda: audit_splits([row]),
+                          lambda: validate_bundle(self.bundle), lambda: convert_records([row], Conversion())):
+                with self.assertRaisesRegex(ValueError, "Generated samples"):
+                    check()
+            row[field] = previous
 
     def test_absolute_paths_are_rejected(self) -> None:
         with self.assertRaises(ValueError):

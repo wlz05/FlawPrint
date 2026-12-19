@@ -16,7 +16,10 @@ from engine.metrics import evaluate
 from engine.decision import deployment_report
 from engine.results import prediction_rows
 from engine.storage import read_rows, write_rows, read_json, digest, subset
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 
 class EvidenceTests(unittest.TestCase):
 

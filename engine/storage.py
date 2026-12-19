@@ -338,6 +338,11 @@ def load_bundle(path: str | Path) -> dict:
         raise ValueError("Invalid physical feature archive: " + str(error)) from error
     return result
 
+def check_origin(row: dict) -> None:
+    for field in ("platform", "data_source", "source_type"):
+        if str(row.get(field, "")).strip().casefold() in ("synthetic", "demo", "generated_fixture"):
+            raise ValueError("Generated samples cannot enter the dataset pipeline")
+
 def validate_bundle(bundle: dict) -> None:
     if not isinstance(bundle, dict) or not {"values", "observed", "patches", "names", "rows"}.issubset(bundle):
         raise ValueError("The feature bundle is missing required fields")
@@ -351,6 +356,8 @@ def validate_bundle(bundle: dict) -> None:
         raise ValueError("Feature names must be unique nonempty strings")
     if not isinstance(rows, list) or len(rows) != len(values) or any(not isinstance(row, dict) for row in rows):
         raise ValueError("Sample metadata must match the feature rows")
+    for row in rows:
+        check_origin(row)
     identifiers = [row.get("id") for row in rows]
     if any(not isinstance(identifier, str) or not identifier.strip() for identifier in identifiers) or len(set(identifiers)) != len(identifiers):
         raise ValueError("Feature sample identifiers must be unique nonempty strings")

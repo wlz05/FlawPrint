@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
 import json
 from engine.data import ordinal, SPLITS, SPLIT_ALIASES, identifier, missing, normalize, stable_identifier, portable_image
-from engine.storage import parse_json
+from engine.storage import parse_json, check_origin
 
 FIELDS = {"id": ("id", "news_id", "post_id", "tweet_id", "uid"), "image": ("image", "image_path", "images", "image_url", "picture"), "text": ("text", "content", "body", "news_text"), "label": ("label", "target", "class", "y"), "domain": ("domain", "topic", "category"), "platform": ("platform",), "group": ("group", "event_id", "cluster_id"), "split": ("split", "partition", "subset"), "semantic_logit": ("semantic_logit", "logit")}
 
@@ -180,6 +180,7 @@ def convert_records(records: list[dict], config: Conversion, source: str = "") -
     convention = config.labels or ("real-one" if config.dataset == "finefake" else "fake-one")
     rows, generated, excluded, expanded, discarded, removed_labels = [], 0, 0, 0, 0, 0
     for number, original in enumerate(records, 1):
+        check_origin(original)
         def value(field: str, default: object = "") -> object:
             return original.get(columns.get(field, ""), default)
         text_value = value("text")

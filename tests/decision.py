@@ -7,7 +7,10 @@ import unittest
 import numpy as np
 from engine.data import normalize, audit_splits
 from engine.traces import extract_one, TraceConfig
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 from engine.storage import subset
 from engine.experiment import indices
 from engine.profile import DomainProfile, ProfileConfig

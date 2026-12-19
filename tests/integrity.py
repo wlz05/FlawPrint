@@ -16,7 +16,10 @@ import warnings
 import numpy as np
 from PIL import Image
 from engine.storage import validate_bundle, save_bundle, load_bundle, subset, write_json, write_rows, read_rows, digest, protect_outputs, staged_outputs
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 from engine.experiment import indices
 from engine.profile import DomainProfile, ProfileConfig
 from engine.copula import Marginals, partial_correlation, score, moments, correlation, matrix, decompose

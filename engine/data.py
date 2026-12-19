@@ -10,7 +10,7 @@ import json
 import os
 import unicodedata
 import numpy as np
-from engine.storage import relative_path, resolved, digest
+from engine.storage import relative_path, resolved, digest, check_origin
 
 SPLITS = ("train", "validation", "calibration", "profile", "test")
 SPLIT_ALIASES = {"val": "validation", "valid": "validation", "dev": "validation", "training": "train", "testing": "test", "cal": "calibration"}
@@ -114,6 +114,7 @@ def normalize(rows: list[dict], image_root: str = ".", label_convention: str = "
     for index, original in enumerate(rows):
         if not isinstance(original, dict):
             raise ValueError(f"Sample {index + 1} must be an object")
+        check_origin(original)
         row = dict(original)
         image = portable_image(row.get("image", row.get("image_path", "")), root)
         text = row.get("text", "")
@@ -231,6 +232,8 @@ def partition(rows: list[dict], target_domains: list[str], seed: int = 42, profi
 
 def audit_splits(rows: list[dict], check_files: bool = False) -> dict:
     from engine.lineage import evidence
+    for row in rows:
+        check_origin(row)
     namespaces = [row_namespace(row) for row in rows]
     seeds = {str(row.get("split_seed", "")).strip() for row in rows}
     if len(seeds) > 1:

@@ -9,7 +9,10 @@ import unittest
 import numpy as np
 from engine.selection import select, fit, filtering, retained_contamination, selection_bias
 from engine.channels import compare
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 from engine.storage import subset
 from engine.experiment import indices
 from engine.profile import DomainProfile, ProfileConfig

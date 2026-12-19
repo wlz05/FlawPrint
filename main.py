@@ -24,7 +24,6 @@ from engine.provenance import manuscript_status, conventions, source_digest, doc
 from engine.validation import preflight
 from doctor import environment
 from engine.results import SEEDS, prediction_rows, seed_summary
-from engine.synthetic import write_fixture, image_demo
 from engine.theory import verify
 from engine.invariance import verify as verify_invariance
 from engine.decision import GatePolicy, deploy, calibrate_routes, deployment_report
@@ -468,16 +467,6 @@ def arguments() -> argparse.Namespace:
     audit.add_argument("--accept", action="store_true")
     audit.add_argument("--output", default="./outputs/audit.json")
     audit.set_defaults(handler=command_audit)
-    fixture = commands.add_parser("fixture", help="Create a deterministic synthetic feature fixture")
-    fixture.add_argument("--output", default="./data/fixture.npz")
-    fixture.add_argument("--seed", type=int, default=42)
-    fixture.add_argument("--per-split", type=int, default=24)
-    fixture.set_defaults(handler=lambda args: write_fixture(args.output, args.seed, args.per_split))
-    demo = commands.add_parser("demo", help="Create artificial images for extraction integration checks")
-    demo.add_argument("--output", default="./data/demo")
-    demo.add_argument("--seed", type=int, default=42)
-    demo.add_argument("--per-split", type=int, default=16)
-    demo.set_defaults(handler=lambda args: image_demo(args.output, args.seed, args.per_split))
     return parser.parse_args()
 
 def save_result(path: str, result: dict) -> dict:

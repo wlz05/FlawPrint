@@ -22,7 +22,10 @@ from engine.copula import score
 from engine.experiment import indices
 from engine.profile import DomainProfile, ProfileConfig
 from engine.storage import subset, write_rows, read_rows, read_json, save_bundle, load_bundle, write_json, digest
-from engine.synthetic import fixture
+if __package__:
+    from .matrices import fixture
+else:
+    from matrices import fixture
 try:
     import torch
     from engine.neural import NeuralConfig, ResidualAttention, ResidualBlock, potential, scramble, contrast, summarize, transport, sensitivity, regroup, exchange
