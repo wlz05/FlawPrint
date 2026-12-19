@@ -254,6 +254,9 @@ class WorkflowTests(unittest.TestCase):
 
     def test_group_partition_removes_target_labels(self) -> None:
         rows = normalize(self.bundle["rows"])
+        with self.assertRaisesRegex(ValueError, "reassign"):
+            partition(rows, ["target_gamma"])
+        rows = [dict(row, split="unspecified") for row in rows]
         result = partition(rows, ["target_gamma"])
         audit_splits(result)
         self.assertTrue(all("label" not in row for row in result if row["split"] == "profile"))
@@ -304,8 +307,10 @@ class WorkflowTests(unittest.TestCase):
         rows[0]["image"], rows[-1]["image"] = first.as_posix(), second.as_posix()
         with self.assertRaisesRegex(ValueError, "Cross-split leakage"):
             audit_splits(rows)
-        with self.assertRaisesRegex(ValueError, "crosses source and target"):
+        with self.assertRaisesRegex(ValueError, "reassign"):
             partition(rows, ["target"])
+        with self.assertRaisesRegex(ValueError, "crosses source and target"):
+            partition([dict(row, split="unspecified") for row in rows], ["target"])
         rows[-1]["image"] = ""
         rows[0]["content_sha256"] = "stale"
         with self.assertRaisesRegex(ValueError, "checksum is stale"):

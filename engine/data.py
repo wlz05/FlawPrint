@@ -178,6 +178,9 @@ def normalize(rows: list[dict], image_root: str = ".", label_convention: str = "
 
 def partition(rows: list[dict], target_domains: list[str], seed: int = 42, profile_fraction: float = 0.35) -> list[dict]:
     from engine.lineage import components
+    if any(row.get("benchmark_protocol") or row.get("split") not in (None, "", "unspecified")
+           or "source_ordinal" in row or "split_seed" in row for row in rows):
+        raise ValueError("Custom grouping cannot reassign existing partitions")
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 32:
         raise ValueError("The split seed must be an unsigned integer")
     if not 0 < profile_fraction < 1:
@@ -229,6 +232,16 @@ def partition(rows: list[dict], target_domains: list[str], seed: int = 42, profi
 def audit_splits(rows: list[dict], check_files: bool = False) -> dict:
     from engine.lineage import evidence
     namespaces = [row_namespace(row) for row in rows]
+    seeds = {str(row.get("split_seed", "")).strip() for row in rows}
+    if len(seeds) > 1:
+        raise ValueError("Cannot combine partitions with different split seeds")
+    positions = set()
+    for row in rows:
+        if "source_ordinal" in row and ("split_seed" in row or row.get("benchmark_protocol")):
+            position = ordinal(row["source_ordinal"], 16908, "source_ordinal")
+            if position in positions:
+                raise ValueError("Duplicate FineFake source ordinal across input rows")
+            positions.add(position)
     if any(namespaces) and not all(namespaces):
         raise ValueError("Strict and paper-protocol rows cannot share a benchmark")
     fingerprints = image_fingerprints(rows, check_files)

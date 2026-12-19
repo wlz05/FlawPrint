@@ -545,10 +545,26 @@ class FormatTests(unittest.TestCase):
         self.assertNotIn("label", rows[0])
 
     def test_split_aliases_profile_labels_and_domain_maps(self) -> None:
-        rows, report = convert_records(self.records, Conversion(split="profile", domain_map={"science": "research"}))
+        unassigned = [dict(row, split="") for row in self.records]
+        rows, report = convert_records(unassigned, Conversion(split="profile", domain_map={"science": "research"}))
         self.assertEqual(rows[0]["domain"], "research")
         self.assertNotIn("label", rows[0])
         self.assertEqual(report["profile_labels_removed"], 2)
+
+    def test_preserve_source_roles_and_finefake_ordinals(self) -> None:
+        row = dict(self.records[1], split="test")
+        for options in (Conversion(split="train"), Conversion(split="profile"), Conversion(split_map={"test": "train"})):
+            with self.assertRaisesRegex(ValueError, "partition"):
+                convert_records([row], options)
+        with self.assertRaisesRegex(ValueError, "partition"):
+            convert_records([dict(row, subset="train")], Conversion())
+        data = dict(row, id="", split="val", source_ordinal=8, split_seed="42")
+        values, _ = convert_records([data], Conversion(dataset="finefake", split="validation"))
+        self.assertEqual((values[0]["id"], values[0]["split"]), ("finefake:8", "validation"))
+        from engine.data import audit_splits
+        for updates in (dict(source_ordinal=8), dict(source_ordinal=9, split_seed="52")):
+            with self.assertRaisesRegex(ValueError, "ordinal|seeds"):
+                audit_splits(values + [dict(values[0], id="new", split="test", **updates)])
 
     def test_exclusions_are_reported(self) -> None:
         records = [dict(self.records[0], domain="unknown"), self.records[1]]

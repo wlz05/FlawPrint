@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
 import json
-from engine.data import SPLITS, SPLIT_ALIASES, identifier, missing, normalize, stable_identifier, portable_image
+from engine.data import ordinal, SPLITS, SPLIT_ALIASES, identifier, missing, normalize, stable_identifier, portable_image
 from engine.storage import parse_json
 
 FIELDS = {"id": ("id", "news_id", "post_id", "tweet_id", "uid"), "image": ("image", "image_path", "images", "image_url", "picture"), "text": ("text", "content", "body", "news_text"), "label": ("label", "target", "class", "y"), "domain": ("domain", "topic", "category"), "platform": ("platform",), "group": ("group", "event_id", "cluster_id"), "split": ("split", "partition", "subset"), "semantic_logit": ("semantic_logit", "logit")}
@@ -66,6 +66,26 @@ def canonical_split(value: object) -> str:
     text = "unspecified" if missing(value) else str(value).strip().casefold()
     return SPLIT_ALIASES.get(text, text)
 
+def source_role(row: dict, config: Conversion, column: str) -> str:
+    roles = set()
+    for key, value in row.items():
+        if key != column and key.strip().casefold() not in FIELDS["split"]:
+            continue
+        if missing(value) or canonical_split(value) == "unspecified":
+            continue
+        original = canonical_split(value)
+        mapped = canonical_split(config.split_map.get(str(value).strip(), value))
+        if original in SPLITS and mapped != original:
+            raise ValueError("A split map cannot change an existing partition")
+        if mapped not in SPLITS:
+            raise ValueError("Unknown source partition")
+        roles.add(mapped)
+    if config.split is not None:
+        roles.add(canonical_split(config.split))
+    if len(roles) > 1:
+        raise ValueError("Conflicting source partitions or split override")
+    return next(iter(roles), "unspecified")
+
 def resolve_columns(records: list[dict], config: Conversion) -> dict[str, str]:
     names = {key for row in records for key in row}
     folded = {}
@@ -89,7 +109,7 @@ def resolve_columns(records: list[dict], config: Conversion) -> dict[str, str]:
                 raise ValueError(f"Ambiguous {field} columns; provide an explicit mapping")
             if candidates:
                 selected[field] = candidates[0]
-    roles = [config.split or config.split_map.get(str(row.get(selected.get("split", ""), "")).strip(), row.get(selected.get("split", ""), "")) for row in records]
+    roles = [source_role(row, config, selected.get("split", "")) for row in records]
     profile_only = all(canonical_split(role) == "profile" for role in roles)
     required = (("text", "domain") if profile_only else ("text", "label", "domain")) if config.dataset in ("weibo", "finefake", "weibo21") else ()
     if any(field not in selected for field in required):
@@ -179,11 +199,15 @@ def convert_records(records: list[dict], config: Conversion, source: str = "") -
         if len(paths) > 1 and config.image_policy == "error":
             raise ValueError(f"Row {number} contains multiple images; choose first or all explicitly")
         raw_id = identifier(value("id")) if config.id_mode == "source" else ""
+        if config.dataset == "finefake" and not missing(original.get("source_ordinal")):
+            position = ordinal(original["source_ordinal"], 16908, "source_ordinal")
+            if not raw_id:
+                raw_id = "finefake:" + str(position)
         if not raw_id:
             raw_id = stable_identifier(text, paths[0] if len(paths) == 1 else json.dumps(paths, ensure_ascii=True), domain)
             generated += 1
         group = identifier(value("group")) or raw_id
-        split = config.split or config.split_map.get(str(value("split")).strip(), value("split"))
+        split = source_role(original, config, columns.get("split", ""))
         raw_label = value("label", None)
         if canonical_split(split) in ("train", "validation", "calibration") and missing(raw_label):
             raise ValueError(f"Row {number} requires a news label for its {canonical_split(split)} role")
@@ -207,7 +231,7 @@ def convert_records(records: list[dict], config: Conversion, source: str = "") -
                 if key not in columns.values() and key not in protected:
                     base[key] = item
         # Retain declared image and partition semantics for every dataset.
-        for key in ("semantic_logit", "physical_manipulated", "narrative_false", "patch_signs_valid_after_attack", "content_sha256", "image_frame", "physical_trace_disabled", "benchmark_protocol", "source_ordinal"):
+        for key in ("semantic_logit", "physical_manipulated", "narrative_false", "patch_signs_valid_after_attack", "content_sha256", "image_frame", "physical_trace_disabled", "benchmark_protocol", "source_ordinal", "split_seed"):
             if key in original or key in columns:
                 base[key] = value(key) if key in columns else original[key]
         for key in config.keep_columns:

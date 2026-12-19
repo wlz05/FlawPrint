@@ -57,7 +57,7 @@ block-beta
 
 DRC (Domain-Referenced Coordinates) fixes the statistical comparison scale. PPE (Pair-Preserving Evidence) retains the trace-pair matrix. CET (Content-Conditioned Evidence Transport) maps that matrix through the current queries into attention and value updates. Encoders supply observations, and the unified news head learns their task use.
 
-The [core operation in step 4](engine/neural.py) makes trace relations part of the interaction rule. Each pair of content nodes selects trace coordinates through its current query/key scores; the domain-reference relations between those coordinates condition their attention. Source news labels train how these updates support the final decision.
+The core operation in step 4 makes trace relations part of the interaction rule. Each pair of content nodes selects trace coordinates through its current query/key scores; the domain-reference relations between those coordinates condition their attention. Source news labels train how these updates support the final decision.
 
 Pair information contributes through the current query's trace responsibilities. The component lost by diagonal and row summaries has zero row sums: a uniform query cancels its direct contribution, while content-specific responsibilities can turn it into relative attention preferences. The diagnostics below measure retained pair energy, its local use, and the resulting whole-model response separately.
 
@@ -77,7 +77,7 @@ P_d &= \widehat R_d^{-1}.
 \end{aligned}
 ```
 
-[Marginals.transform](engine/copula.py) implements the frozen rank transform; [DomainProfile.fit](engine/profile.py) estimates the domain reference. Source queries use group cross-fitting, while saved references and inference follow the supplied source or independent profile roles.
+Marginals.transform implements the frozen rank transform; DomainProfile.fit estimates the domain reference. Source queries use group cross-fitting, while saved references and inference follow the supplied source or independent profile roles.
 
 **Pair-Preserving Evidence (PPE).** Each observed trace pair retains its own quadratic contribution:
 
@@ -89,9 +89,9 @@ c_i &= \frac{1}{\sqrt D}\sum_j\bar G_{ij}.
 \end{aligned}
 ```
 
-[relation](engine/learning.py) places these contributions in the fixed trace catalogue. [ResidualAttention](engine/neural.py) forms trace nodes from $[z_i,\bar G_{ii},c_i]$ and keeps the complete $\bar G$ for attention. Here $D=26$ is the default catalogue size and $o_i$ records coordinate availability. Samples without two usable image-trace coordinates have zero relation matrices while retaining their available content nodes.
+relation places these contributions in the fixed trace catalogue. ResidualAttention forms trace nodes from $[z_i,\bar G_{ii},c_i]$ and keeps the complete $\bar G$ for attention. Here $D=26$ is the default catalogue size and $o_i$ records coordinate availability. Samples without two usable image-trace coordinates have zero relation matrices while retaining their available content nodes.
 
-[bounded_relation](engine/neural.py) evaluates the same normalization as $\frac{G/s}{s^{-1}+\lVert G/s\rVert_F}$. Ordinary-range inputs use $s=1$; overflow-prone inputs use a magnitude scale that keeps the norm finite. This retains the pair directions and gradients at large finite magnitudes.
+bounded_relation evaluates the same normalization as $\frac{G/s}{s^{-1}+\lVert G/s\rVert_F}$. Ordinary-range inputs use $s=1$; overflow-prone inputs use a magnitude scale that keeps the norm finite. This retains the pair directions and gradients at large finite magnitudes.
 
 **Observed-coordinate precision.** Masking entries after joint inversion can leave a pair contribution induced by an unavailable trace. If $O$ is the observed set and $M$ its complement, marginalizing $M$ under the frozen Gaussian copula gives
 
@@ -102,7 +102,7 @@ P^{\mathrm{obs}} &= (\widehat R_{OO})^{-1}, \\[2pt]
 \end{aligned}
 ```
 
-The `observed` policy uses $P^{\mathrm{obs}}$ for the pair terms while keeping the same rank coordinates and masks. The `joint` policy uses the block $P_{OO}$ of the joint precision. The two agree with complete observations. Per-mask solves use the frozen reference, require no imputation of query coordinates and add no trainable parameters. The standard two-image-trace requirement still applies. The marginal model uses the fitted reference distribution and does not estimate the cause of missingness. [Observed-data Gaussian copula likelihood](https://arxiv.org/html/2507.06785v1)
+The `observed` policy uses $P^{\mathrm{obs}}$ for the pair terms while keeping the same rank coordinates and masks. The `joint` policy uses the block $P_{OO}$ of the joint precision. The two agree with complete observations. Per-mask solves use the frozen reference, require no imputation of query coordinates and add no trainable parameters. The standard two-image-trace requirement still applies. The marginal model uses the fitted reference distribution and does not estimate the cause of missingness.
 
 Set `--reference-precision observed` on `deep.py train` or `deep.py experiment`. Train a matched `--reference-precision joint` run on the same caches, partitions, mode and seeds. Prediction restores the policy from the checkpoint and exports it as `reference_precision`.
 
@@ -120,9 +120,9 @@ A &= \mathrm{softmax}_{\mathrm{key}}(L+\lambda B+M).
 \end{aligned}
 ```
 
-[potential](engine/neural.py) implements the two-endpoint readout; [ResidualBlock](engine/neural.py) applies it before shared-value aggregation. The same operation creates content-content, content-trace, and trace-trace conditions. Responsibilities change with the layer state; the frozen reference retains the meaning of each measurement coordinate.
+potential implements the two-endpoint readout; ResidualBlock applies it before shared-value aggregation. The same operation creates content-content, content-trace, and trace-trace conditions. Responsibilities change with the layer state; the frozen reference retains the meaning of each measurement coordinate.
 
-**Pair residuals and value updates.** Let $\bar G_\Sigma$ be the minimum-norm matrix with the same diagonal and row sums, and $H=\bar G-\bar G_\Sigma$. [summarize](engine/neural.py) constructs this control. The pair-only attention change uses $\delta=\lambda UHU^\top$ while holding that layer's nodes, queries, keys, values, and masks fixed:
+**Pair residuals and value updates.** Let $\bar G_\Sigma$ be the minimum-norm matrix with the same diagonal and row sums, and $H=\bar G-\bar G_\Sigma$. summarize constructs this control. The pair-only attention change uses $\delta=\lambda UHU^\top$ while holding that layer's nodes, queries, keys, values, and masks fixed:
 
 ```math
 \begin{aligned}
@@ -134,9 +134,9 @@ S &= \mathrm{Cov}_{A_\Sigma}(V,\delta), \\[2pt]
 \end{aligned}
 ```
 
-The zero-matrix case has $\eta_{\mathrm{pair}}=0$. [transport and sensitivity](engine/neural.py) compute the finite update, tangent and bound. Each head is mapped through its output projection before query RMS and layer means are recorded. `pair_transport_remainder_rms` directly measures the projected difference between the finite update and its tangent, using the same values and projections as the bound.
+The zero-matrix case has $\eta_{\mathrm{pair}}=0$. transport and sensitivity compute the finite update, tangent and bound. Each head is mapped through its output projection before query RMS and layer means are recorded. `pair_transport_remainder_rms` directly measures the projected difference between the finite update and its tangent, using the same values and projections as the bound.
 
-Recent [MLCCD](https://arxiv.org/html/2610.36569v1) selects task-relevant evidence from MLLM layers, [ARISE](https://arxiv.org/html/2610.36509v1) uses authentic reference geometry during continual training, and [RAEGNet](https://arxiv.org/html/2609.36902v1) models typed retrieved evidence edges. FlawPrint-CRA specifies a different readout object and use position: domain-referenced trace pairs condition current content interactions through $U\bar G U^\top$.
+FlawPrint-CRA uses domain-referenced trace pairs to condition interactions between content tokens through $U\bar G U^\top$.
 
 **Training objective.** For source batch $\mathcal S_b$ and its image-supervised subset $\mathcal A_b$, the objective uses binary cross-entropy from logits:
 
@@ -150,45 +150,7 @@ Recent [MLCCD](https://arxiv.org/html/2610.36569v1) selects task-relevant eviden
 \end{aligned}
 ```
 
-The image term is zero when $\mathcal A_b$ is empty. Its rows record an image input, at least one observed MAE, CLIP image or forensic stream, and an independent manipulation annotation. In the [training loop](engine/learning.py), `auxiliary_weight` is $\beta$; news veracity $y$ and image manipulation $a$ supervise their respective heads.
-
-## Core Chain Checks
-
-Run the equation and gradient controls without dataset files:
-
-```bash
-python -B -m unittest discover -s tests -p neural.py -k frozen_rank_reference -k bounded_relation_preserves -k large_finite_pair_relations -k image_auxiliary_loss_requires_observed -v
-```
-
-| Path | Checked behavior |
-|---|---|
-| DRC to PPE | Midrank ties, frozen marginals, shrinkage correlation and the pair matrix match independent equation calculations |
-| PPE normalization | Ordinary values match the direct formula; zero and large finite inputs retain valid gradients |
-| CET to the news head | Identical content and node summaries with different pair structure can change logits and decisions; news BCE reaches relation strength and Q/K/V; saved weights reproduce the updated result |
-| Image supervision | Recorded image inputs, observed visual streams and manipulation labels jointly define the source auxiliary subset |
-
-These are CPU implementation controls. The experimental configuration remains one NVIDIA GeForce RTX 4090.
-
-## Project Structure
-
-```text
-FlawPrint/
-|-- deep.py                  # Embedding extraction, neural training, and prediction.
-|-- main.py                  # Trace extraction and deterministic controls.
-|-- convert.py               # Dataset conversion.
-|-- doctor.py                # Environment inspection.
-|-- encode.py                # CLIP similarity control.
-|-- research.py              # Paired, composition, and channel analyses.
-|-- study.py                 # Propagation, reference, and cost studies.
-|-- download.py              # Reference paper downloads.
-|-- test.py                  # Regression runner.
-|-- engine/embeddings.py     # Frozen local encoder features and cache alignment.
-|-- engine/neural.py         # Residual attention and comparison modes.
-|-- engine/learning.py       # Group cross-fitting, training, and checkpoint loading.
-|-- engine/package.py        # Built-in experiment and dataset settings.
-|-- tests/                   # Data conversion, mathematics, and workflow tests.
-|-- README.md
-```
+The image term is zero when $\mathcal A_b$ is empty. Its rows record an image input, at least one observed MAE, CLIP image or forensic stream, and an independent manipulation annotation. In the training loop, `auxiliary_weight` is $\beta$; news veracity $y$ and image manipulation $a$ supervise their respective heads.
 
 ## Requirements
 
@@ -203,7 +165,7 @@ FlawPrint/
 
 The server training environment uses Python 3.12.3, PyTorch 2.12.1+cu130, and Transformers 4.57.6. Keep the encoder checkpoints, processors, and preprocessing settings fixed when comparing runs.
 
-Install the [PyTorch build](https://pytorch.org/get-started/locally/) for your CUDA environment, then install the dependencies:
+Install the PyTorch build for your CUDA environment, then install the dependencies:
 
 ```bash
 git clone https://github.com/wlz05/FlawPrint.git
@@ -231,7 +193,7 @@ python -B test.py
 
 Use the activation command for your shell. The first installation command supplies the deterministic pipeline, the second adds deep learning, and the third adds Excel and Parquet readers. Trace profiling runs on CPU. Deep extraction and training default to the first visible CUDA device (`cuda:0`). Use `--device cpu` for CPU execution. An unavailable CUDA device produces an error before training.
 
-Parquet input uses the [PyArrow engine](https://pandas.pydata.org/docs/reference/api/pandas.read_parquet.html) explicitly. Run the following check with the same Python interpreter used for conversion and training:
+Parquet input uses the PyArrow engine explicitly. Run the following check with the same Python interpreter used for conversion and training:
 
 ```bash
 python -c "import pandas, pyarrow; print('pandas', pandas.__version__, 'pyarrow', pyarrow.__version__)"
@@ -244,13 +206,13 @@ For a new machine, create its virtual environment and rerun the installation com
 
 | Dataset | Domains | Train / validation / test files | Partition protocol |
 |---|---|---|---|
-| [Weibo](https://doi.org/10.1145/3123266.3123454) | 9 | `./data/train_origin.csv`, `./data/val_origin.csv`, `./data/test_origin.csv` | Prepared benchmark partitions |
-| [Weibo21](https://github.com/kennqiang/MDFEND-Weibo21) | 9 | `./weibo21/train_datasets.xlsx`, `./weibo21/val_datasets.xlsx`, `./weibo21/test_datasets.xlsx` | Prepared MDFEND-Weibo21 partitions |
-| [FineFake](https://github.com/Accuser907/FineFake) | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Label-stratified 60% / 20% / 20% |
+| Weibo | 9 | `./data/train_origin.csv`, `./data/val_origin.csv`, `./data/test_origin.csv` | Prepared benchmark partitions |
+| Weibo21 | 9 | `./weibo21/train_datasets.xlsx`, `./weibo21/val_datasets.xlsx`, `./weibo21/test_datasets.xlsx` | Prepared MDFEND-Weibo21 partitions |
+| FineFake | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Label-stratified 60% / 20% / 20% |
 
-Use these existing partition files for every run. Training seeds change model initialization and training order; sample identities and partition membership stay fixed. FineFake uses a separate fixed partition seed. The [experiment preset](engine/package.py) records the paths, label conventions, partition policy, and runtime settings.
+Use these existing partition files for every run. Training seeds change model initialization and training order; sample identities and partition membership stay fixed. FineFake uses a separate fixed partition seed. The experiment preset records the paths, label conventions, partition policy, and runtime settings.
 
-The released EANN Weibo ID dictionaries contain **5,415 training, 843 validation, and 1,465 test records**. Preserve their membership and event groups when preparing tables; event groups remain grouping variables. FineFake's **16,909 released rows** produce **10,145 training, 3,382 validation, and 3,382 test records** when this repository assigns rows using the FineFake 60/20/20 classification ratio and a fixed split seed. Keep each released row's ordinal before creating these files. The FineFake partition contract records `id = finefake:<source_ordinal>`, `group = id`, and the existing partition role; canonical conversion retains this metadata.
+Keep the released post IDs and event groups for Weibo. Preserve the supplied Weibo21 partitions. FineFake classification uses the same fixed training, validation and test assignments for every run. Retain the source row ordinal with each annotation. For a local 6:2:2 reproduction, preserve its partition metadata across conversions.
 
 All protocols reject cross-partition groups, text, image paths and recorded image-content hashes. A missing group falls back to the event ID, then the sample ID. The audit checks stored text fingerprints even when a cache omits the original text. If both are present, they must agree.
 
@@ -261,10 +223,6 @@ Weibo and Weibo21 annotations use **0 = real, 1 = fake**. FineFake annotations u
 ## Prepare Data
 
 Run commands from the repository root. All image, model, and output paths are relative to that directory. Canonical labels are **0 = real, 1 = fake**.
-
-```json
-{"id":"news001","image":"./data/images/news001.jpg","text":"Example news text.","domain":"Politics","group":"event001","split":"test","label":1}
-```
 
 | Field | Meaning |
 |---|---|
@@ -283,7 +241,7 @@ Blank optional cells are treated as absent in CSV, TSV, Excel, and Parquet. Fram
 
 Dataset presets retain the declared frame, trace-availability, and FineFake partition fields automatically. Use `--keep-column` for additional custom metadata. Conversion validates the retained fields before publishing the manifest and keeps the preset's label direction.
 
-Do not infer `physical_manipulated` from news labels. Missing attributes remain unknown. The `schema`, `conversion`, and `labels` presets in [engine/package.py](engine/package.py) define the row contract and conversion rules.
+Do not infer `physical_manipulated` from news labels. Missing attributes remain unknown.
 
 ```bash
 python -B convert.py ./data/train_origin.csv --dataset WEIBO --mapping builtin:weibo --split train --output ./data/weibo_train.jsonl
@@ -303,13 +261,13 @@ python -B main.py extract ./data/manifest.jsonl --workers 1 --output ./data/feat
 
 Use the corresponding files from the dataset table for Weibo21 and FineFake. Conversion and merging retain sample IDs and the supplied partition roles. Frozen deep encoders and deterministic trace extraction produce reusable caches for those same records. Source training groups supply the domain reference through cross-fitting. Separately supplied target-reference records use the optional `profile` role.
 
-CSV input defaults to UTF-8-SIG; select `--encoding gb18030` for a file saved in that encoding. When annotations contain image filenames, set `--image-root ./data/images`. Custom tables can select columns explicitly, for example `--text-column content --image-column image_path --domain-column category`. Use `python -B convert.py --help` for the complete mapping options.
+CSV input defaults to UTF-8-SIG; select `--encoding gb18030` for a file saved in that encoding. When annotations contain image filenames, set `--image-root ./data/images`. For custom tables, choose the text, image and domain columns with `--text-column`, `--image-column` and `--domain-column`.
 
-Configuration defaults are built in. Use `--config builtin:default` for standard profiling, `--config builtin:quick` for the synthetic check. Neural training defaults to `builtin:neural`. Dataset conversion selects `builtin:weibo`, `builtin:weibo21`, or `builtin:finefake` through `--mapping`; the mappings declare the released label direction explicitly. A custom relative JSON path remains supported for each configuration option.
+Standard profiling uses `--config builtin:default`. Neural training defaults to `builtin:neural`. Dataset conversion selects `builtin:weibo`, `builtin:weibo21`, or `builtin:finefake` through `--mapping`; the mappings declare the released label direction explicitly. A custom relative JSON path remains supported for each configuration option.
 
 ## Pretrained Encoders
 
-Place complete Hugging Face checkpoints, tokenizer assets, and processor files in `./models/bert`, `./models/mae`, and `./models/clip`. Extraction reads local files only through Transformers' [offline loading](https://huggingface.co/docs/transformers/installation#offline-mode). For Chinese input, compatible checkpoint families include [Chinese RoBERTa-wwm-ext](https://huggingface.co/hfl/chinese-roberta-wwm-ext), [ViT-MAE-base](https://huggingface.co/facebook/vit-mae-base), and [Chinese-CLIP](https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16). Use language-matched BERT and CLIP checkpoints for other languages, and keep their exact files fixed within a comparison.
+Place complete Hugging Face checkpoints, tokenizer assets, and processor files in `./models/bert`, `./models/mae`, and `./models/clip`. Extraction reads local files only through Transformers' offline loading. For Chinese input, compatible checkpoint families include Chinese RoBERTa-wwm-ext, ViT-MAE-base, and Chinese-CLIP. Use language-matched BERT and CLIP checkpoints for other languages, and keep their exact files fixed within a comparison.
 
 Each directory contains `config.json` and its weights, including every shard when an index file is present. BERT also needs its tokenizer assets; MAE needs its image processor; CLIP needs both its tokenizer and image processor. Copy the actual files into these local directories. Encoder extraction requires the original images, while cached training and prediction use the prepared NPZ archives.
 
@@ -339,11 +297,11 @@ Add `--forensic ./models/forensic` for a separately trained, Hugging Face-compat
 
 Physical and deep caches must agree on selected frames and the declared benchmark contract as well as sample IDs, content metadata, and image fingerprints. Cache alignment accepts equivalent relative slash styles and split aliases, validates physical row uniqueness before reindexing, and leaves both input archives unchanged.
 
-Training and prediction use the same canonical metadata for sample selection and saved references. For example, `val` selects the supplied validation rows and `--split testing` selects the supplied test rows. These spelling conversions preserve sample membership and order.
+Training and prediction use the same canonical metadata for sample selection and saved references. `val` selects the supplied validation rows and `--split testing` selects the supplied test rows. These spelling conversions preserve sample membership and order.
 
 ## Train and Predict
 
-The [training pipeline](engine/learning.py) consumes the cached records with their supplied `train`, `validation`, and `test` roles. Encoders remain frozen. Each epoch shuffles training indices with the run seed and samples mini-batches of 64 records; a final smaller batch is retained. Training records fit the feature standardizers and source references, and train the projections, residual attention, and news head. After each epoch, validation Macro-F1 selects the checkpoint and controls early stopping with patience 5. The selected checkpoint is then used for the final test run.
+The training pipeline consumes the cached records with their supplied `train`, `validation`, and `test` roles. Encoders remain frozen. Each epoch shuffles training indices with the run seed and samples mini-batches of 64 records; a final smaller batch is retained. Training records fit the feature standardizers and source references, and train the projections, residual attention, and news head. After each epoch, validation Macro-F1 selects the checkpoint and controls early stopping with patience 5. The selected checkpoint is then used for the final test run.
 
 Validation ties retain the first best epoch. `selected_epoch` records that epoch in `model.json` and the training summary; saved parameters come from this selected state.
 
@@ -385,17 +343,13 @@ python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --co
 python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/neural --split test --device cuda:0 --output ./outputs/neural/predictions.jsonl
 ```
 
-Use the built-in settings to run the experiment with random seeds.
+To run training and evaluation together, use an empty output directory.
 
 ```bash
 python -B deep.py experiment ./data/features.npz ./data/deep.npz --dataset weibo --mode coupled --device cuda:0 --output ./outputs/experiment
 ```
 
-`experiment` defaults to the built-in seed grid and runs each seed's training and selected-checkpoint test separately. `--dry-run` prints the commands. Each `seed<seed>/` directory contains the model, test predictions, the metric report, and `result.json`. `summary.json` stores individual seed metrics in `byseed` and metric means and sample standard deviations in `metrics`. Metrics are calculated separately for each seed before averaging, with equal seed weights. Missing seeds or different input hashes or test identities prevent aggregation. A metric undefined for any seed retains an undefined overall mean. Use a fresh experiment directory for each dataset and model mode.
-
-The experiment fixes the Python source fingerprint before the first seed and checks it around every training and prediction run. Each selected checkpoint must carry that same fingerprint. Editing the implementation during the experiment stops the run before publishing a mixed-version average; completed seed records retain their original implementation identity.
-
-Use `train --seed` for an individual run and select a separate output directory for each model.
+The experiment checks the source fingerprint and feature identities before loading each selected checkpoint. Use `--dry-run` to inspect the commands without training.
 
 Use `--dataset weibo21` or `--dataset finefake` with that dataset's prepared caches for the other benchmarks. Predict each selected checkpoint on the same test identities and report mean and sample standard deviation across seeds. The model directory stores `parameters.pt`, `model.json`, `profiles/`, and CLI `provenance.json`. Metadata records the run seed, settings, partition counts, encoder protocol, and input hashes. Labeled test predictions produce a `.report.json` metric file. The standard three-partition workflow outputs the news-head decision and sigmoid probability. An additional supplied `calibration` partition enables probability calibration and prediction sets as a separate evaluation option.
 
@@ -446,9 +400,7 @@ python -B deep.py train ./data/features.npz ./data/deep.npz --dataset weibo --mo
 
 Additional controls are `independent` (ranks only), `concat` (MLP over summary tokens), `broadcast` (the earlier row-summary operator), `diagonal` (diagonal-only potential), and `shuffled` (permuted relation identities). Use a fresh model directory for each mode and retain the same encoder caches, source supervision, split identities, and training budget. Keep auxiliary image supervision identical and report actual parameter counts.
 
-The evaluation separates the reference source, retained pair information, and content-query responsibility. [MLCCD](https://arxiv.org/abs/2610.36569v1) studies task-conditioned semantic evidence selection, [SSPC](https://aclanthology.org/2026.emnlp-main.1279/) separates relation reliability from prediction reliance, and [MMFact](https://arxiv.org/abs/2610.34162v1) organizes compatible shared inputs. These studies inform the comparison design; the repository retains its existing dataset partitions.
-
-Related complete news models include [DAPT](https://doi.org/10.1145/3746027.3755192), [DAMMFND](https://github.com/luweihai/DAMMFND), [MMDFND](https://github.com/yutchina/MMDFND), and [TERN](https://www.mdpi.com/2076-3417/16/13/6759). [ReAlign](https://openaccess.thecvf.com/content/CVPR2026/papers/Huang_ReAlign_Generalizable_Image_Forgery_Detection_via_Reasoning-Aligned_Representation_CVPR_2026_paper.pdf) provides a learned image-forensics comparison. [Falsdo](https://www.ijcai.org/proceedings/2026/275) motivates artifact-matched Real/Control/Fake evaluation.
+The evaluation separates the reference source, retained pair information, and content-query responsibility.
 
 ### Pair Selection and Attention Mass
 
@@ -460,8 +412,6 @@ Z_g &= \mathbb E_{j\sim p_g}[e^{\delta_j}], \\[2pt]
 w_g^{\mathrm{full}} &= \frac{w_gZ_g}{\sum_h w_hZ_h}.
 \end{aligned}
 ```
-
-Equal means of $\delta_j$ can yield unequal $Z_g$. For example, a constant bias in one group and a nonconstant bias with the same mean in the other yield a larger multiplier for the nonconstant group by strict convexity. Macer separates token retention budgets from ranking in OmniLLMs. FlawPrint applies this distinction inside attention to the pair component left after fixing the trace matrix's diagonal and row sums. [Macer](https://arxiv.org/html/2608.01665v1)
 
 Four readouts isolate the two effects at the same layer state. Each row below uses the same nodes, potential strength and value vectors. The first group contains class and content keys. The second contains available trace keys.
 
@@ -485,7 +435,7 @@ s_j = \frac{1}{|\mathcal Q|}\sum_{q\in\mathcal Q}\Delta_{qj},
 \qquad \Delta^{\mathrm{int}}_{aj} = \Delta_{aj}-s_j.
 ```
 
-For two queries $a,b$ and two available keys $j,k$, the difference $\log(A_{aj}/A_{ak})-\log(A_{bj}/A_{bk})$ is identical under the full and centered bias when the layer state is fixed. Softmax cancels each row normalizer, and subtracting $s$ shifts both queries' log odds by the same amount. The layer still aggregates its original values. This control uses the exact residual of the frozen trace reference, which differs from a learned token importance bias or a global image–text inconsistency score. [Attention bias](https://arxiv.org/html/2611.04657v1), [DMIL](https://arxiv.org/html/2611.28711v1)
+For two queries $a,b$ and two available keys $j,k$, the difference $\log(A_{aj}/A_{ak})-\log(A_{bj}/A_{bk})$ is identical under the full and centered bias when the layer state is fixed. Softmax cancels each row normalizer, and subtracting $s$ shifts both queries' log odds by the same amount. The layer still aggregates its original values. This control uses the exact residual of the frozen trace reference.
 
 Use `--mode interaction` with `deep.py train` or `deep.py experiment`. Compare `summary`, `interaction`, and `coupled` with the same caches, partitions, seed set, and validation selection. The middle run tests the predictive value of differences between queries, and the last adds back the shared preference. The released default is `coupled`.
 
@@ -513,7 +463,7 @@ x_j &= \frac{w_j g_j}{1+\lVert g\rVert_\infty}.
 
 The last line scales the optimum so both rows stay nonnegative. Each exchange adds $x$ to the class row and subtracts it from its partner. We average the resulting attention matrices over available partners. Trace queries keep their summary rows. Missing partners and disjoint supports transfer zero. A bias shared by every query cancels in $d$, and a constant row offset cancels in $g$.
 
-Run `deep.py experiment` with `--mode exchange` and `--mode summary` using the same partitions, caches and seeds. Compare class decisions and projected value changes. The per-key totals match at a fixed layer input. Later layers receive the updated representations. [Implementation](engine/neural.py) · [Exchange tests](tests/neural.py)
+Run `deep.py experiment` with `--mode exchange` and `--mode summary` using the same partitions, caches and seeds. Compare class decisions and projected value changes. The per-key totals match at a fixed layer input. Later layers receive the updated representations.
 
 ### Fixed-Checkpoint Intervention
 
@@ -579,13 +529,13 @@ The remainder check reports the numerical tolerance $32\epsilon_{\mathrm{float32
 
 Coupled checkpoints report the full set of pair diagnostics. Conditional and mass checkpoints report their local shift in trace mass relative to the summary readout. Local comparisons reuse the current Q/K/V tensors and masks. Retained matrix energy, local value updates and whole-model corrections measure different stages of the readout.
 
-For a fixed query and head, let `p` be summary attention, `delta` the full-minus-summary logit change, `S = Cov_p(V, delta)`, `D` the value diameter, and `L` the logit-change range. At any finite strength `t`, the update is `t S + R(t)`, with `norm(R(t)) <= t^2 D L^2 / 8`. This bound covers distinct continuous logits. A zero tangent can leave a nonzero second-order response; the reported remainder bound quantifies the finite error. Each head's bound is multiplied by its output-projection Frobenius norm, summed across heads, and aggregated using the same query and output-width denominator as the measured update. The model's scaled pair bias is included in `delta`, so the exported bound uses `t = 1`. Diagnostics leave predictions unchanged and keep the shared value offset out of the calculation. [GOAT](https://arxiv.org/html/2601.15380v2) provides related attention-prior and value-sensitivity analysis; this diagnostic changes pair logits while holding values fixed.
+For a fixed query and head, let `p` be summary attention, `delta` the full-minus-summary logit change, `S = Cov_p(V, delta)`, `D` the value diameter, and `L` the logit-change range. At any finite strength `t`, the update is `t S + R(t)`, with `norm(R(t)) <= t^2 D L^2 / 8`. This bound covers distinct continuous logits. A zero tangent can leave a nonzero second-order response; the reported remainder bound quantifies the finite error. Each head's bound is multiplied by its output-projection Frobenius norm, summed across heads, and aggregated using the same query and output-width denominator as the measured update. The model's scaled pair bias is included in `delta`, so the exported bound uses `t = 1`. Diagnostics leave predictions unchanged and keep the shared value offset out of the calculation.
 
 Equal-potential groups provide a separate exact control: transport is zero at every strength precisely when all groups have the same baseline-weighted value mean. With all potential changes distinct, this requires equal values. Structured neutralization tests and continuous near-orthogonality tests cover these two settings separately.
 
-The saved reference defines trace compatibility; the trained news head determines its task use. To evaluate reference composition, retain the same weights and test IDs, rebuild independent pools at matched sizes, and report the complete-model predictions alongside local transport. `--reference-domain` selects a reference already saved with the checkpoint; its files and hashes remain bound to that model. Source-reference transfer and independent target-pool evaluation are separate settings. Composition labels serve only offline pool construction and evaluation. Confidence filtering is a separate reference-admission control, with retention and within-class selection changes reported together. [LSA](https://arxiv.org/html/2606.15169v1) and [JMLR label-shift inference](https://www.jmlr.org/papers/v27/25-2717.html) study prior adjustment under specified distribution assumptions; reference replacement here also changes the network's trace inputs.
+The saved reference defines trace compatibility; the trained news head determines its task use. To evaluate reference composition, retain the same weights and test IDs, rebuild independent pools at matched sizes, and report the complete-model predictions alongside local transport. `--reference-domain` selects a reference already saved with the checkpoint; its files and hashes remain bound to that model. Source-reference transfer and independent target-pool evaluation are separate settings. Composition labels serve only offline pool construction and evaluation. Confidence filtering is a separate reference-admission control, with retention and within-class selection changes reported together.
 
-Prediction files support JSONL, NDJSON, JSON, CSV, and TSV. The shared [prediction reader](engine/results.py) restores numeric diagnostics and missing values consistently across these formats, including summary risks and all pair measurements. Frame indices and FineFake source ordinals reload as integers, and physical-channel availability flags reload as Booleans.
+Prediction files support JSONL, NDJSON, JSON, CSV, and TSV. The shared prediction reader restores numeric diagnostics and missing values consistently across these formats, including summary risks and all pair measurements. Frame indices and FineFake source ordinals reload as integers, and physical-channel availability flags reload as Booleans.
 
 Missing or null labels use the unlabeled prediction flow. Use a fresh prediction output path for unlabeled queries when a report already exists at the corresponding `.report.json` path. The command checks this before writing, preserving the existing predictions and report.
 
@@ -599,7 +549,7 @@ New checkpoints use `flawprint-neural-v2` and record the relation operator. Exis
 |---|---|
 | GPU | Single NVIDIA GeForce RTX 4090 |
 | Maximum epochs / batch size | 50 / 64 |
-| Optimizer / learning rate / weight decay | [AdamW](https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html) / 0.0001 / 0.01 |
+| Optimizer / learning rate / weight decay | AdamW / 0.0001 / 0.01 |
 | Learning-rate schedule | Constant |
 | Source selection / patience | Validation macro F1 / 5 epochs |
 | Maximum text length | 128, limited by each encoder's context |
@@ -616,42 +566,7 @@ New checkpoints use `flawprint-neural-v2` and record the relation operator. Exis
 
 The inverse correlation is estimated only in retained trace coordinates. The neural path uses the global pairwise matrix; local sign penalties belong to the deterministic control. Missing streams are masked. Missing or insufficient references produce zero relation potential and preserve deep inference.
 
-Report Accuracy and classwise Precision, Recall, and F1 alongside macro F1 and ROC-AUC, as used in [DAMMFND](https://ojs.aaai.org/index.php/AAAI/article/view/32036) and [MMDFND](https://github.com/yutchina/MMDFND). Classification metrics use the [scikit-learn evaluation API](https://scikit-learn.org/stable/modules/model_evaluation.html), with reporting implemented in [engine/metrics.py](engine/metrics.py). Report source-calibrated probability metrics and prediction-set coverage separately. Image-authenticity auxiliary metrics use independent image labels.
-
-## Deterministic Controls
-
-The original trace/copula scoring and external semantic fusion remain available. Verify the core pipeline with a synthetic fixture:
-
-```bash
-python -B main.py fixture --per-split 24 --output ./data/fixture.npz
-python -B main.py benchmark ./data/fixture.npz --config builtin:quick --bootstrap 25 --ablations --output ./outputs/smoke
-```
-
-Provide frozen news logits increasing toward fake news, join by exact identity, and benchmark:
-
-```json
-{"id":"news001","logit":1.25}
-```
-
-```bash
-python -B main.py join ./data/manifest.jsonl ./data/semantic.jsonl --score-key logit --output ./data/semantic_manifest.jsonl
-python -B main.py extract ./data/semantic_manifest.jsonl --output ./data/semantic_features.npz
-python -B main.py benchmark ./data/semantic_features.npz --dataset weibo --config builtin:default --ablations --output ./outputs/deterministic
-```
-
-`main.py benchmark` runs each configured seed independently. Each seed fits its own profiles and controls, evaluates the same fixed test identities, and writes predictions, calibration, `report.json`, `provenance.json`, and `result.json` under `seed<seed>/`. The output root's `summary.json` retains all seed metrics in `byseed` and their equal-weight means and sample standard deviations in `metrics`, including keys such as `physical_full.accuracy`. Each metric is computed separately per seed before averaging. Bootstrap intervals remain in the individual seed reports.
-
-Use a fresh or empty output directory. The input archive, configuration, source implementation, method set, and test identities must stay consistent across seeds. An interrupted or inconsistent run does not publish a final mean; completed seed files remain available. Undefined metrics retain an undefined mean. `--config` selects the shared profile settings, and `--seeds` supplies each run's seed, overriding a seed embedded in the preset. Data partitions remain fixed.
-
-Built-in controls include TraceLR, MarginalNB, SingleTrace, CharTFIDF, GaussianNovelty, FrozenSemantic, TraceRBF, ImageRBF, and both RBF fusion variants. Deterministic FlawPrint variants are `copula_only`, `sign_only`, `physical_full`, and `flawprint_fusion`.
-
-```bash
-python -B main.py profile ./data/semantic_features.npz --domain Politics --split train --config builtin:default --output ./models/politics.json
-python -B main.py predict ./data/semantic_features.npz --profile ./models/politics.json --domain Politics --split test --fusion --explain --output ./outputs/deterministic.jsonl
-python -B main.py evaluate ./outputs/deterministic.jsonl --output ./outputs/evaluation.json
-```
-
-`copula_score` and `physical_evidence` increase toward reference support. `physical_risk`, `semantic_logit`, and `fusion_risk` increase toward fake news. Deterministic fusion takes the larger available risk; CRA uses its trained joint head. `main.py deploy` and `main.py calibrate` provide deterministic routing and separate source calibration.
+Compute accuracy, classwise precision, recall and F1, macro F1 and ROC-AUC on the complete held-out predictions. Keep unavailable metrics explicit.
 
 ## Execution Flow
 
@@ -662,24 +577,3 @@ python -B main.py evaluate ./outputs/deterministic.jsonl --output ./outputs/eval
 | Training | Training cache rows | Fit source statistics and references; shuffle training mini-batches per epoch | Updated model parameters |
 | Model selection | Validation cache rows | Select maximum Macro-F1; stop after 5 epochs without improvement | Selected model |
 | Final evaluation | Test cache rows and selected model | Predict once per run seed; compute classification metrics | Per-seed predictions and metric reports |
-
-## Additional Analysis
-
-`research.py channels` compares frozen semantic, physical, and forensic risks. `encode.py` supplies a local CLIP negative-similarity control. Neither command trains CRA.
-
-The alignment control accepts OpenAI CLIP and Chinese-CLIP checkpoints and uses their native text and image projections. `--max-length 128` is limited by the checkpoint context; `--text-processing eann` selects the same cleaning rule as feature extraction. Animated images require `image_frame: 0`. Exported rows record the encoder, image, implementation, and preprocessing identities. Changed inputs stop export before replacing an existing output.
-
-```bash
-python -B encode.py ./data/manifest.jsonl --model ./models/clip --max-length 128 --device cuda:0 --output ./outputs/clip.jsonl
-```
-
-```bash
-python -B deep.py --help
-python -B research.py channels --help
-python -B research.py filtering --help
-python -B study.py propagation --help
-python -B main.py theory --output ./outputs/theory.json
-python -B main.py invariance --output ./outputs/invariance.json
-```
-
-The [regression suite](tests/) runs through [test.py](test.py) and covers data conversion, cached encoders, training, checkpoint reload, inference, and the comparison modes.
