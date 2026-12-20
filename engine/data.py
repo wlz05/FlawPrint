@@ -22,6 +22,27 @@ def missing(value: object) -> bool:
         return bool(np.isnan(value))
     return isinstance(value, str) and value.strip().casefold() in ("", "none", "null", "nan", "<na>")
 
+ROLE_FIELDS = ("split", "partition", "subset", "source_split", "official_split", "sourcesplit", "officialsplit")
+
+def role_key(key: str) -> bool:
+    return str(key).strip().casefold().replace("-", "").replace(" ", "") in ROLE_FIELDS
+
+def declared_role(row: dict) -> str:
+    roles = set()
+    for key, value in row.items():
+        if not role_key(key) or missing(value):
+            continue
+        raw = str(value).strip().casefold()
+        if raw == "unspecified":
+            continue
+        role = SPLIT_ALIASES.get(raw, raw)
+        if role not in SPLITS:
+            raise ValueError("Unknown source partition")
+        roles.add(role)
+    if len(roles) > 1:
+        raise ValueError("Conflicting source partitions")
+    return next(iter(roles), "unspecified")
+
 def text_fingerprint(value: object) -> str | None:
     if value is None or type(value).__name__ in ("NAType", "NaTType") or isinstance(value, (float, np.floating)) and np.isnan(value):
         return None
@@ -141,10 +162,7 @@ def normalize(rows: list[dict], image_root: str = ".", label_convention: str = "
         row["id"] = sample_id
         row["platform"] = "unknown" if missing(row.get("platform")) else str(row["platform"]).strip()
         row["group"] = identifier(row.get("group")) or identifier(row.get("event_id")) or sample_id
-        split = "unspecified" if missing(row.get("split")) else str(row["split"]).strip().casefold()
-        row["split"] = SPLIT_ALIASES.get(split, split)
-        if row["split"] not in (*SPLITS, "unspecified"):
-            raise ValueError(f"Invalid split for sample {sample_id}")
+        row["split"] = declared_role(row)
         label = row.get("label")
         if not missing(label):
             if isinstance(label, (bool, np.bool_, complex, np.complexfloating)) or not np.isscalar(label):
@@ -179,7 +197,8 @@ def normalize(rows: list[dict], image_root: str = ".", label_convention: str = "
 
 def partition(rows: list[dict], target_domains: list[str], seed: int = 42, profile_fraction: float = 0.35) -> list[dict]:
     from engine.lineage import components
-    if any(row.get("benchmark_protocol") or row.get("split") not in (None, "", "unspecified")
+    if any(row.get("benchmark_protocol") or row.get("source_dataset") in ("weibo", "weibo21", "finefake")
+           or declared_role(row) != "unspecified"
            or "source_ordinal" in row or "split_seed" in row for row in rows):
         raise ValueError("Custom grouping cannot reassign existing partitions")
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 32:
@@ -232,15 +251,22 @@ def partition(rows: list[dict], target_domains: list[str], seed: int = 42, profi
 
 def audit_splits(rows: list[dict], check_files: bool = False) -> dict:
     from engine.lineage import evidence
+    seen_ids = {}
     for row in rows:
         check_origin(row)
+        role = declared_role(row)
+        if role != row.get("split"):
+            raise ValueError("Source partition differs from the canonical split")
+        key = identifier(row.get("id"))
+        if key and seen_ids.setdefault(key, role) != role:
+            raise ValueError("Cross-split leakage detected for a shared sample ID")
     namespaces = [row_namespace(row) for row in rows]
     seeds = {str(row.get("split_seed", "")).strip() for row in rows}
     if len(seeds) > 1:
         raise ValueError("Cannot combine partitions with different split seeds")
     positions = set()
     for row in rows:
-        if "source_ordinal" in row and ("split_seed" in row or row.get("benchmark_protocol")):
+        if "source_ordinal" in row and not missing(row["source_ordinal"]):
             position = ordinal(row["source_ordinal"], 16908, "source_ordinal")
             if position in positions:
                 raise ValueError("Duplicate FineFake source ordinal across input rows")

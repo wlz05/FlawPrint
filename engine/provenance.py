@@ -42,7 +42,7 @@ def manuscript_status(manuscript: str | None = None, snapshot: str | None = None
 def source_files(root: str = ".") -> list[Path]:
     base = relative_path(root)
     ignored = {".git", ".venv", "venv", "node_modules", "__pycache__", "tmp", "models", "outputs", "data", "references", "weibo21", "FineFake"}
-    # Keep model assets and generated files outside the project source identity.
+    # Exclude weights and outputs from the source digest.
     return sorted((path for path in base.rglob("*.py") if not set(path.relative_to(base).parts).intersection(ignored)), key=lambda path: path.relative_to(base).as_posix())
 
 def source_digest(root: str = ".") -> str:

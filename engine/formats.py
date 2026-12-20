@@ -7,10 +7,10 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
 import json
-from engine.data import ordinal, SPLITS, SPLIT_ALIASES, identifier, missing, normalize, stable_identifier, portable_image
+from engine.data import ROLE_FIELDS, role_key, ordinal, SPLITS, SPLIT_ALIASES, identifier, missing, normalize, stable_identifier, portable_image
 from engine.storage import parse_json, check_origin
 
-FIELDS = {"id": ("id", "news_id", "post_id", "tweet_id", "uid"), "image": ("image", "image_path", "images", "image_url", "picture"), "text": ("text", "content", "body", "news_text"), "label": ("label", "target", "class", "y"), "domain": ("domain", "topic", "category"), "platform": ("platform",), "group": ("group", "event_id", "cluster_id"), "split": ("split", "partition", "subset"), "semantic_logit": ("semantic_logit", "logit")}
+FIELDS = {"id": ("id", "news_id", "post_id", "tweet_id", "uid"), "image": ("image", "image_path", "images", "image_url", "picture"), "text": ("text", "content", "body", "news_text"), "label": ("label", "target", "class", "y"), "domain": ("domain", "topic", "category"), "platform": ("platform",), "group": ("group", "event_id", "cluster_id"), "split": ROLE_FIELDS, "semantic_logit": ("semantic_logit", "logit")}
 
 @dataclass
 class Conversion:
@@ -69,7 +69,7 @@ def canonical_split(value: object) -> str:
 def source_role(row: dict, config: Conversion, column: str) -> str:
     roles = set()
     for key, value in row.items():
-        if key != column and key.strip().casefold() not in FIELDS["split"]:
+        if key != column and not role_key(key):
             continue
         if missing(value) or canonical_split(value) == "unspecified":
             continue
@@ -109,6 +109,13 @@ def resolve_columns(records: list[dict], config: Conversion) -> dict[str, str]:
                 raise ValueError(f"Ambiguous {field} columns; provide an explicit mapping")
             if candidates:
                 selected[field] = candidates[0]
+    # A target column cannot supply model inputs, scores or sample routing.
+    targets = set(FIELDS["label"]) | {"physical_manipulated", "narrative_false"}
+    if "label" in selected:
+        targets.add(selected["label"].strip().casefold())
+    for field, column in selected.items():
+        if field != "label" and column.strip().casefold() in targets:
+            raise ValueError("Label columns must be separate from inputs and scores")
     roles = [source_role(row, config, selected.get("split", "")) for row in records]
     profile_only = all(canonical_split(role) == "profile" for role in roles)
     required = (("text", "domain") if profile_only else ("text", "label", "domain")) if config.dataset in ("weibo", "finefake", "weibo21") else ()
@@ -177,6 +184,13 @@ def convert_records(records: list[dict], config: Conversion, source: str = "") -
                    for key in row) for row in records)):
         raise ValueError("The input table requires nonempty rows with string column names")
     columns = resolve_columns(records, config)
+    expected = None
+    if config.dataset in ("weibo", "weibo21", "finefake") and source:
+        from engine.package import configuration
+        from pathlib import Path
+        protocol = configuration("builtin:experiment")["partitions"][config.dataset]
+        expected = next((role for role in ("train", "validation", "test")
+                         if Path(protocol[role]).name.casefold() == Path(source).name.casefold()), None)
     convention = config.labels or ("real-one" if config.dataset == "finefake" else "fake-one")
     rows, generated, excluded, expanded, discarded, removed_labels = [], 0, 0, 0, 0, 0
     for number, original in enumerate(records, 1):
@@ -209,6 +223,8 @@ def convert_records(records: list[dict], config: Conversion, source: str = "") -
             generated += 1
         group = identifier(value("group")) or raw_id
         split = source_role(original, config, columns.get("split", ""))
+        if expected is not None and split != expected:
+            raise ValueError("Declared partition must match the benchmark file")
         raw_label = value("label", None)
         if canonical_split(split) in ("train", "validation", "calibration") and missing(raw_label):
             raise ValueError(f"Row {number} requires a news label for its {canonical_split(split)} role")
@@ -226,10 +242,12 @@ def convert_records(records: list[dict], config: Conversion, source: str = "") -
             elif config.labels is None and config.dataset in ("weibo21", "custom") and token.casefold() not in ("real", "true", "fake", "false"):
                 raise ValueError("Numeric labels require an explicit labels convention or label-map")
         base = {"text": text, "domain": domain, "platform": value("platform", "unknown"), "group": group, "split": split, "label": raw_label, "source_file": source, "source_row": number, "image_count": sum(bool(path) for path in paths)}
+        if config.dataset in ("weibo", "weibo21", "finefake"):
+            base["source_dataset"] = config.dataset
         protected = set(base) | {"id", "image", "has_image"}
         if config.dataset == "canonical":
             for key, item in original.items():
-                if key not in columns.values() and key not in protected:
+                if key not in columns.values() and key not in protected and not role_key(key):
                     base[key] = item
         # Retain declared image and partition semantics for every dataset.
         for key in ("semantic_logit", "physical_manipulated", "narrative_false", "patch_signs_valid_after_attack", "content_sha256", "image_frame", "physical_trace_disabled", "benchmark_protocol", "source_ordinal", "split_seed"):

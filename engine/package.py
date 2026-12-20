@@ -102,10 +102,8 @@ PRESETS = {
                 'test': './FineFake/test.csv',
                 'domains': 7,
                 'input_labels': 'real-one',
-                'split_source': 'Existing label-stratified split files',
-                'split_ratio': [0.6, 0.2, 0.2],
-                'split_seed': 3407,
-                'stratify': 'label'
+                'split_source': 'Supplied classification partitions',
+                'split_ratio': [0.6, 0.2, 0.2]
             }
         },
         'metrics': [

@@ -554,6 +554,42 @@ class FormatTests(unittest.TestCase):
         self.assertNotIn("label", rows[0])
         self.assertEqual(report["profile_labels_removed"], 2)
 
+    def test_label_columns_cannot_supply_features_or_scores(self) -> None:
+        from engine.formats import resolve_columns
+        for field in ("text", "image", "domain", "semantic_logit", "id", "group"):
+            for column in ("label", "gold"):
+                schema = [dict.fromkeys(("text", "label", "gold", "domain"))]
+                config = Conversion(columns={"label": column, field: column})
+                with self.assertRaisesRegex(ValueError, "Label columns"):
+                    resolve_columns(schema, config)
+
+    def test_direct_import_and_cache_preserve_all_source_roles(self) -> None:
+        from engine.data import normalize, audit_splits, partition
+        row = dict(self.records[0], split="train")
+        for name in ("source_split", "official_split", "Subset", "partition", "SourceSplit", "official-split"):
+            conflict = dict(row, **{name: "test"})
+            for check in (lambda: normalize([conflict]), lambda: audit_splits([conflict]),
+                          lambda: convert_records([conflict], Conversion())):
+                with self.assertRaisesRegex(ValueError, "partition"):
+                    check()
+        tagged = dict(row, split="", source_split="test")
+        self.assertEqual(normalize([tagged])[0]["split"], "test")
+        with self.assertRaisesRegex(ValueError, "reassign"):
+            partition([tagged], [])
+        with self.assertRaisesRegex(ValueError, "Cross-split"):
+            audit_splits([row, dict(row, split="test", group="other")])
+
+    def test_benchmark_file_roles_cannot_be_reversed_or_regrouped(self) -> None:
+        from engine.data import partition
+        for dataset, file in (("weibo", "test_origin.csv"), ("weibo21", "test_datasets.xlsx"),
+                              ("finefake", "test.csv")):
+            config = Conversion(dataset=dataset, labels="fake-one")
+            with self.assertRaisesRegex(ValueError, "benchmark file"):
+                convert_records([self.records[0]], config, file)
+            values, _ = convert_records([dict(self.records[0], split="")], config)
+            with self.assertRaisesRegex(ValueError, "reassign"):
+                partition(values, [])
+
     def test_preserve_source_roles_and_finefake_ordinals(self) -> None:
         row = dict(self.records[1], split="test")
         for options in (Conversion(split="train"), Conversion(split="profile"), Conversion(split_map={"test": "train"})):
@@ -859,8 +895,8 @@ class FormatTests(unittest.TestCase):
             self.assertTrue(all(not Path(protocol[role]).is_absolute() for role in ("train", "validation", "test")))
         finefake = settings["partitions"]["finefake"]
         self.assertEqual(finefake["split_ratio"], [0.6, 0.2, 0.2])
-        self.assertEqual(finefake["split_seed"], 3407)
-        self.assertEqual(finefake["stratify"], "label")
+        self.assertNotIn("split_seed", finefake)
+        self.assertNotIn("stratify", finefake)
         self.assertIn("auc", settings["metrics"])
 
     def test_preflight_accepts_three_frozen_partitions_without_calibration(self) -> None:

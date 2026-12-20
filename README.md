@@ -208,9 +208,9 @@ For a new machine, create its virtual environment and rerun the installation com
 |---|---|---|---|
 | Weibo | 9 | `./data/train_origin.csv`, `./data/val_origin.csv`, `./data/test_origin.csv` | Prepared benchmark partitions |
 | Weibo21 | 9 | `./weibo21/train_datasets.xlsx`, `./weibo21/val_datasets.xlsx`, `./weibo21/test_datasets.xlsx` | Prepared MDFEND-Weibo21 partitions |
-| FineFake | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Label-stratified 60% / 20% / 20% |
+| FineFake | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Fixed classification partitions (60% / 20% / 20%) |
 
-Use these existing partition files for every run. Training seeds change model initialization and training order; sample identities and partition membership stay fixed. FineFake uses a separate fixed partition seed. The experiment preset records the paths, label conventions, partition policy, and runtime settings.
+Use these existing partition files for every run. Training seeds change model initialization and training order; sample identities and partition membership stay fixed. The experiment preset records the paths, label conventions, partition policy, and runtime settings.
 
 Keep the released post IDs and event groups for Weibo. Preserve the supplied Weibo21 partitions. FineFake classification uses the same fixed training, validation and test assignments for every run. Retain the source row ordinal with each annotation. For a local 6:2:2 reproduction, preserve its partition metadata across conversions.
 

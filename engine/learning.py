@@ -799,7 +799,7 @@ def predict(bundle: dict, archive: dict, directory: str, split: str = "test", de
                 # Retain the same query rule while removing unsummarized pair information.
                 model.config = replace(config, mode="summary")
                 summarized = logits(model, packet, list(range(len(rows))), device, config.batch_size)
-                # Reuse the checkpoint to isolate each way retained pairs can change attention.
+                # Reuse the checkpoint to isolate each attention effect.
                 for mode in PAIR_READOUT_MODES:
                     model.config = replace(config, mode=mode)
                     readouts[mode] = logits(model, packet, list(range(len(rows))), device, config.batch_size)

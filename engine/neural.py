@@ -370,7 +370,7 @@ class ResidualBlock(nn.Module):
                 difference = contrast(bias - reduced, selected)[:, :, :prefix]
                 conditional = regroup(alternative, logits, selected, prefix)
                 mass = regroup(full, summary_logits, selected, prefix)
-                # Average the two orders of adding selection and mass to split the value update.
+                # Average both orders of adding selection and mass.
                 selection = transport((conditional + full) / 2, (alternative + mass) / 2, value, selected)
                 selection = torch.nn.functional.linear(selection.transpose(1, 2).reshape(batch, length, dimension), self.output.weight)
                 allocation = pair_update - selection
