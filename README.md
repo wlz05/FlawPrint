@@ -161,7 +161,7 @@ The image term is zero when $\mathcal A_b$ is empty. Its rows record an image in
 | Pillow / scikit-learn | >=10, <13 / >=1.4, <2 |
 | Deep learning | PyTorch >=2.2; Transformers >=4.40, <6 |
 | Table input | pandas >=2.2, <4; PyArrow >=15, <30; openpyxl >=3.1, <4; xlrd >=2, <3 |
-| GPU | Single NVIDIA GeForce RTX 4090 |
+| GPU | Single NVIDIA GeForce RTX 4090 (`cuda:0`) |
 
 The server training environment uses Python 3.12.3, PyTorch 2.12.1+cu130, and Transformers 4.57.6. Keep the encoder checkpoints, processors, and preprocessing settings fixed when comparing runs.
 
@@ -547,7 +547,7 @@ New checkpoints use `flawprint-neural-v2` and record the relation operator. Exis
 
 | Setting | Value |
 |---|---|
-| GPU | Single NVIDIA GeForce RTX 4090 |
+| GPU | Single NVIDIA GeForce RTX 4090 (`cuda:0`) |
 | Maximum epochs / batch size | 50 / 64 |
 | Optimizer / learning rate / weight decay | AdamW / 0.0001 / 0.01 |
 | Learning-rate schedule | Constant |

@@ -886,6 +886,11 @@ class FormatTests(unittest.TestCase):
         self.assertFalse(settings["partition_policy"]["resplit_per_seed"])
         self.assertEqual(settings["hardware"]["gpu_count"], 1)
         self.assertEqual(settings["hardware"]["gpu"], "NVIDIA GeForce RTX 4090")
+        reproduction = configuration("builtin:reproduction")
+        for key in ("gpu", "gpu_count", "device"):
+            self.assertEqual(reproduction["hardware"][key], settings["hardware"][key])
+        self.assertEqual(reproduction["optional_semantic_device"], "cuda:0")
+        self.assertEqual(reproduction["physical_channel_device"], "cpu")
         for name, domains, convention in (("weibo", 9, "fake-one"), ("weibo21", 9, "fake-one"), ("finefake", 7, "real-one")):
             protocol = settings["partitions"][name]
             self.assertEqual(protocol["domains"], domains)

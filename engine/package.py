@@ -7,6 +7,7 @@ import hashlib
 import json
 
 VERSION = "FlawPrint 1.1"
+HARDWARE = {'gpu': 'NVIDIA GeForce RTX 4090', 'gpu_count': 1, 'device': 'cuda:0'}
 PAIR_READOUT_MODES = ("conditional", "mass")
 PAIR_INTERVENTION_MODES = (*PAIR_READOUT_MODES, "interaction", "exchange")
 NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_INTERVENTION_MODES)
@@ -54,11 +55,7 @@ PRESETS = {
     'experiment': {
         'method': 'FlawPrint',
         'datasets': ['weibo', 'weibo21', 'finefake'],
-        'hardware': {
-            'gpu': 'NVIDIA GeForce RTX 4090',
-            'gpu_count': 1,
-            'device': 'cuda:0'
-        },
+        'hardware': dict(HARDWARE),
         'seeds': [42, 52, 3047, 3407],
         'partition_policy': {
             'mode': 'preserve_predefined',
@@ -191,16 +188,12 @@ PRESETS = {
         'seed': 42
     },
     'reproduction': {
-        'hardware': {
-            'gpu': 'NVIDIA GeForce RTX 4090',
-            'gpu_count': 1,
-            'source': 'Author supplied'
-        },
+        'hardware': dict(HARDWARE, source='Author supplied'),
         'seeds': [42, 52, 3047, 3407],
         'configuration_files': ['builtin:seed42', 'builtin:seed52', 'builtin:seed3047', 'builtin:seed3407'],
         'path_base': 'Repository working directory',
         'physical_channel_device': 'cpu',
-        'optional_semantic_device': 'cuda:0',
+        'optional_semantic_device': HARDWARE['device'],
         'split_policy': 'Reuse frozen split identities across all training seeds'
     },
     'schema': {

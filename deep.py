@@ -12,7 +12,7 @@ from PIL.Image import DecompressionBombError
 from engine.storage import relative_path, resolved, same_path, read_json, write_json, read_rows, write_rows, load_bundle, digest, protect_outputs, staged_outputs
 from engine.data import normalize, missing
 from engine.provenance import source_digest
-from engine.package import configuration, configuration_record, is_builtin, NEURAL_MODES, REFERENCE_PRECISIONS
+from engine.package import HARDWARE, configuration, configuration_record, is_builtin, NEURAL_MODES, REFERENCE_PRECISIONS
 from engine.results import SEEDS, seed_summary
 
 def experiment_commands(args):
@@ -143,7 +143,7 @@ def arguments() -> argparse.Namespace:
     experiment.add_argument("--output", default="./outputs/experiment")
     experiment.add_argument("--dry-run", action="store_true")
     for command in (extraction, training, prediction, experiment):
-        command.add_argument("--device", default="cuda:0")
+        command.add_argument("--device", default=HARDWARE["device"])
     return parser.parse_args()
 
 def main() -> None:
