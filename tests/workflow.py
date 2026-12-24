@@ -454,7 +454,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_complete_benchmark_runs_controls_and_ablations(self) -> None:
         result = benchmark(self.bundle, (self.root / "benchmark").as_posix(), self.config, bootstraps=2, ablations=True)
-        self.assertIn("flawprint_fusion", result["methods"])
+        self.assertIn("FlawPrint", result["methods"])
         self.assertIn("without_capture", result["methods"])
         self.assertIn("source_profile_transfer", result["methods"])
         self.assertIn("image_only_fusion", result["methods"])
@@ -471,7 +471,7 @@ class WorkflowTests(unittest.TestCase):
         for row in bundle["rows"]:
             row.pop("semantic_logit", None)
         result = benchmark(bundle, (self.root / "withoutsemantic").as_posix(), self.config, bootstraps=2)
-        for method in ("semantic_external", "trace_rbf_fusion", "image_rbf_fusion", "flawprint_fusion"):
+        for method in ("semantic_external", "trace_rbf_fusion", "image_rbf_fusion", "FlawPrint"):
             self.assertIn(method, result["skipped"])
             self.assertNotIn(method, result["methods"])
         for method in ("trace_rbf", "image_rbf"):

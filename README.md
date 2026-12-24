@@ -1,6 +1,6 @@
 # FlawPrint: Cross-Domain Multimodal Fake News Detection via Copula Residuals of Physical Imperfection Traces
 
-**FlawPrint-CRA** uses trace relations selected by the current news content to condition its multimodal interactions. A frozen domain reference defines the trace-pair matrix; current queries read it through $B = U\bar G U^\top$, and shared value vectors carry the resulting content update.
+**FlawPrint** uses the content of each news item to select which trace pairs shape interactions between text and image features. A frozen domain reference defines the trace-pair matrix. Content queries read this matrix through $B = U\bar G U^\top$, and shared value vectors carry the resulting content update.
 
 The experiment configuration uses a **single NVIDIA GeForce RTX 4090**.
 
@@ -136,7 +136,7 @@ S &= \mathrm{Cov}_{A_\Sigma}(V,\delta), \\[2pt]
 
 The zero-matrix case has $\eta_{\mathrm{pair}}=0$. transport and sensitivity compute the finite update, tangent and bound. Each head is mapped through its output projection before query RMS and layer means are recorded. `pair_transport_remainder_rms` directly measures the projected difference between the finite update and its tangent, using the same values and projections as the bound.
 
-FlawPrint-CRA uses domain-referenced trace pairs to condition interactions between content tokens through $U\bar G U^\top$.
+FlawPrint conditions attention between content tokens on the trace-pair matrix through $U\bar G U^\top$.
 
 **Training objective.** For source batch $\mathcal S_b$ and its image-supervised subset $\mathcal A_b$, the objective uses binary cross-entropy from logits:
 
@@ -154,14 +154,18 @@ The image term is zero when $\mathcal A_b$ is empty. Its rows record an image in
 
 ## Requirements
 
+<div align="center">
+
 | Component | Setting |
-|---|---|
+|:---:|:---:|
 | Python | >=3.10 |
 | NumPy / SciPy | >=1.26, <3 / >=1.11, <2 |
 | Pillow / scikit-learn | >=10, <13 / >=1.4, <2 |
 | Deep learning | PyTorch >=2.2; Transformers >=4.40, <6 |
 | Table input | pandas >=2.2, <4; PyArrow >=15, <30; openpyxl >=3.1, <4; xlrd >=2, <3 |
 | GPU | Single NVIDIA GeForce RTX 4090 (`cuda:0`) |
+
+</div>
 
 The server training environment uses Python 3.12.3, PyTorch 2.12.1+cu130, and Transformers 4.57.6. Keep the encoder checkpoints, processors, and preprocessing settings fixed when comparing runs.
 
@@ -204,11 +208,15 @@ For a new machine, create its virtual environment and rerun the installation com
 
 ## Datasets
 
+<div align="center">
+
 | Dataset | Domains | Train / validation / test files | Partition protocol |
-|---|---|---|---|
+|:---:|:---:|:---:|:---:|
 | Weibo | 9 | `./data/train_origin.csv`, `./data/val_origin.csv`, `./data/test_origin.csv` | Prepared benchmark partitions |
 | Weibo21 | 9 | `./weibo21/train_datasets.xlsx`, `./weibo21/val_datasets.xlsx`, `./weibo21/test_datasets.xlsx` | Prepared MDFEND-Weibo21 partitions |
 | FineFake | 7 | `./FineFake/train.csv`, `./FineFake/val.csv`, `./FineFake/test.csv` | Fixed classification partitions (60% / 20% / 20%) |
+
+</div>
 
 Use these existing partition files for every run. Training seeds change model initialization and training order; sample identities and partition membership stay fixed. The experiment preset records the paths, label conventions, partition policy, and runtime settings.
 
@@ -224,8 +232,10 @@ Weibo and Weibo21 annotations use **0 = real, 1 = fake**. FineFake annotations u
 
 Run commands from the repository root. All image, model, and output paths are relative to that directory. Canonical labels are **0 = real, 1 = fake**.
 
+<div align="center">
+
 | Field | Meaning |
-|---|---|
+|:---:|:---:|
 | `id` | Unique stable string shared by all feature caches |
 | `image` / `text` | Relative image path or empty string; original news text |
 | `domain` / `group` | Domain and event or duplicate-group identity |
@@ -236,6 +246,8 @@ Run commands from the repository root. All image, model, and output paths are re
 | `image_frame` | Explicit `0` to use the first frame of an animated or multipage image |
 | `physical_trace_disabled` | Boolean disabling image trace coordinates while retaining the image for deep encoding |
 | `benchmark_protocol` / `source_ordinal` | FineFake partition contract and immutable released row ordinal |
+
+</div>
 
 Blank optional cells are treated as absent in CSV, TSV, Excel, and Parquet. Frame selectors and FineFake source ordinals retain integer values after conversion; Boolean selectors, fractional values, and out-of-range ordinals are rejected. The same metadata survives JSON and table round trips without changing sample IDs or partition roles.
 
@@ -281,11 +293,15 @@ python -B deep.py extract ./data/manifest.jsonl --bert ./models/bert --mae ./mod
 
 Extraction also supports the following controls:
 
+<div align="center">
+
 | Option | Default | Alternative |
-|---|---|---|
+|:---:|:---:|:---:|
 | `--text-processing` | `identity`: retain the original text | `eann`: released EANN cleaning, followed by lowercase conversion |
 | `--pooling` | `cls`: BERT and MAE class tokens | `summary`: concatenate class, observed-word or patch mean, and maximum vectors |
 | `--image-processing` | `model`: checkpoint MAE processor | `ddin`: bilinear resize of the short side to 256, center crop to 224, and ImageNet normalization |
+
+</div>
 
 A local text checkpoint containing both `pooler.json` and `pooler.pt` restores its trained class-token and CNN readout automatically. The cache records the actual readout, preprocessing definition, and encoder identity. Training and prediction require matching feature protocols; regenerate caches together when changing these settings.
 
@@ -307,8 +323,10 @@ Validation ties retain the first best epoch. `selected_epoch` records that epoch
 
 Each epoch prints training loss and validation Macro-F1, Accuracy, and AUC. The optional settings below belong in the relative JSON supplied through `--config`; omitted settings retain the built-in defaults.
 
+<div align="center">
+
 | Setting | Default | Operation |
-|---|---|---|
+|:---:|:---:|:---:|
 | `trace_dropout` | `0.0` | Mask a sample's trace channel during training with the specified probability |
 | `label_smoothing` | `0.0` | Smooth source training targets |
 | `aligned` | `false` | Preserve CLIP cosine similarity before separate stream normalization |
@@ -318,7 +336,9 @@ Each epoch prints training loss and validation Macro-F1, Accuracy, and AUC. The 
 | `field_only` | `false` | Use fixed trace anchors to condition attention over content values |
 | `unit_coordinates` | `false` | Normalize anchor-reading vectors by their Euclidean norm |
 
-These controls are saved with the selected model and restored during prediction. They do not change the formal train, validation, or test membership. The standard CRA configuration keeps them disabled.
+</div>
+
+FlawPrint disables these controls by default. The selected checkpoint stores their settings and restores them during prediction. Changing them leaves the training, validation, and test partitions unchanged.
 
 Use `--state` to save an atomic checkpoint after each complete epoch. The state contains current and selected weights, optimizer moments, validation history, early-stopping counters, and Python, NumPy, PyTorch, and CUDA random states. Add `--resume` to the same command after interruption. A partially completed epoch is rerun from the last saved boundary. Resumption requires matching caches, configuration, source code, and numerical runtime settings; it preserves validation-based model selection.
 
@@ -377,8 +397,10 @@ An additional independently supplied `calibration` partition enables probability
 
 ## Baselines and Ablations
 
+<div align="center">
+
 | Core mode | Relation access | Readout |
-|---|---|---|
+|:---:|:---:|:---:|
 | `deep` | No trace input | Ordinary content attention |
 | `unbiased` | Ranks, diagonal entries, and row summaries | Ordinary attention over summary tokens |
 | `summary` | The same nodes; relation reconstructed from its diagonal and row sums | Current-query responsibilities over the reconstructed relation |
@@ -388,6 +410,8 @@ An additional independently supplied `calibration` partition enables probability
 | `mass` | Complete relation and its summary reconstruction | Summary within-group odds with full attention mass |
 | `interaction` | Complete relation and its summary reconstruction | Pair bias relative to the mean class and content query |
 | `exchange` | Complete relation and its summary reconstruction | Reassign each key's existing attention between the class and content queries |
+
+</div>
 
 Two matched comparisons isolate the core operation. `summary` versus `coupled` keeps the node summaries, current-query rule, and trainable parameter count while replacing the full relation with its minimum-norm reconstruction from the same diagonal and row sums. `uniform` versus `coupled` keeps the complete relation and ordinary content attention while changing only responsibilities in the reference map. The `unbiased` comparison additionally removes the potential.
 
@@ -415,12 +439,16 @@ w_g^{\mathrm{full}} &= \frac{w_gZ_g}{\sum_h w_hZ_h}.
 
 Four readouts isolate the two effects at the same layer state. Each row below uses the same nodes, potential strength and value vectors. The first group contains class and content keys. The second contains available trace keys.
 
+<div align="center">
+
 | Mode | Group mass | Within-group odds |
-|---|---|---|
+|:---:|:---:|:---:|
 | `summary` | Summary | Summary |
 | `conditional` | Summary | Full |
 | `mass` | Full | Summary |
 | `coupled` | Full | Full |
+
+</div>
 
 `conditional` preserves each group's summary mass and uses the full pair potential to select keys inside it. `mass` isolates the allocation effect. An empty group receives zero mass. With `field_only`, only the content group remains. At a fixed layer state, `conditional` then agrees with `coupled` and `mass` agrees with `summary` up to roundoff.
 
@@ -473,8 +501,10 @@ python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/n
 
 `--explain` records how the saved model uses its reference while keeping the original prediction and calibration:
 
+<div align="center">
+
 | Field | Measurement |
-|---|---|
+|:---:|:---:|
 | `attention_contrast_rms` | Mean layer RMS of the scaled potential after removing each row's shared offset |
 | `attention_shift_tv` | Mean layer total variation between attention with and without the potential, using the same layer inputs |
 | `pair_relation_fraction` | Fraction of relation energy outside its diagonal-and-row-sum reconstruction, for coupled checkpoints |
@@ -494,6 +524,8 @@ python -B deep.py predict ./data/features.npz ./data/deep.npz --model ./models/n
 | `pair_readout_interaction` | Full logit minus conditional and mass logits plus the summary logit |
 | `last_summary_risk` | Final block with summary attention and the original input from earlier blocks |
 | `last_exchange_risk` / `last_reverse_risk` | The same final block with equal and opposite exchanges |
+
+</div>
 
 Local measurements average the available class and content queries. The selection and mass vectors sum to the full pair update before taking RMS. Each component averages the two orders of introducing its effect, using the same projected values. Coupled checkpoints run five diagnostic forwards covering potential off, uniform responsibility, summary reconstruction, conditional selection and mass. These forwards share input nodes and weights and recompute hidden states. Probabilities and prediction sets use the original model risk.
 
@@ -541,12 +573,14 @@ Missing or null labels use the unlabeled prediction flow. Use a fresh prediction
 
 Conversion, physical extraction, and neural prediction prepare their data and report files together before publication. A report-write failure leaves existing outputs intact; a failed replacement rolls back files already replaced. If rollback cannot restore a file, the error identifies the retained recovery copy.
 
-New checkpoints use `flawprint-neural-v2` and record the relation operator. Existing `v1` coupled checkpoints retain their original broadcast operation when loaded. Prediction output includes the effective mode and checkpoint version.
+Version 2 neural checkpoints record the relation operator. Existing version 1 coupled checkpoints retain their original broadcast operation when loaded. Prediction output includes the effective mode and checkpoint version.
 
 ## Implementation Details
 
+<div align="center">
+
 | Setting | Value |
-|---|---|
+|:---:|:---:|
 | GPU | Single NVIDIA GeForce RTX 4090 (`cuda:0`) |
 | Maximum epochs / batch size | 50 / 64 |
 | Optimizer / learning rate / weight decay | AdamW / 0.0001 / 0.01 |
@@ -564,16 +598,22 @@ New checkpoints use `flawprint-neural-v2` and record the relation operator. Exis
 | Minimum reference samples | 20 |
 | Deterministic sign bootstrap | 100 repetitions |
 
+</div>
+
 The inverse correlation is estimated only in retained trace coordinates. The neural path uses the global pairwise matrix; local sign penalties belong to the deterministic control. Missing streams are masked. Missing or insufficient references produce zero relation potential and preserve deep inference.
 
 Compute accuracy, classwise precision, recall and F1, macro F1 and ROC-AUC on the complete held-out predictions. Keep unavailable metrics explicit.
 
 ## Execution Flow
 
+<div align="center">
+
 | Stage | Input | Operation | Output |
-|---|---|---|---|
+|:---:|:---:|:---:|:---:|
 | Data preparation | Existing train / validation / test annotation files | Normalize schema and label direction; retain identities and roles | Canonical manifest |
 | Feature caching | Manifest and frozen local encoders | Extract deterministic traces and BERT / MAE / CLIP vectors | Physical and deep NPZ caches |
 | Training | Training cache rows | Fit source statistics and references; shuffle training mini-batches per epoch | Updated model parameters |
 | Model selection | Validation cache rows | Select maximum Macro-F1; stop after 5 epochs without improvement | Selected model |
 | Final evaluation | Test cache rows and selected model | Predict once per run seed; compute classification metrics | Per-seed predictions and metric reports |
+
+</div>

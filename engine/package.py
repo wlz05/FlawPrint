@@ -6,12 +6,23 @@ import copy
 import hashlib
 import json
 
-VERSION = "FlawPrint 1.1"
+PROJECT_NAME = "FlawPrint"
+VERSION = f"{PROJECT_NAME} 1.1"
 HARDWARE = {'gpu': 'NVIDIA GeForce RTX 4090', 'gpu_count': 1, 'device': 'cuda:0'}
 PAIR_READOUT_MODES = ("conditional", "mass")
 PAIR_INTERVENTION_MODES = (*PAIR_READOUT_MODES, "interaction", "exchange")
 NEURAL_MODES = ("coupled", "unbiased", "independent", "deep", "concat", "uniform", "broadcast", "diagonal", "shuffled", "summary", *PAIR_INTERVENTION_MODES)
 REFERENCE_PRECISIONS = ("joint", "observed")
+
+def name_key(value: str) -> str:
+    return value.lower()
+
+def normalize_project(config: dict) -> None:
+    extension = config.get("neural_extension")
+    for entry, field in ((config, "method"), (extension, "name")):
+        if isinstance(entry, dict) and isinstance(entry.get(field), str):
+            if name_key(entry[field]) == name_key(PROJECT_NAME):
+                entry[field] = PROJECT_NAME
 
 def relation_operator(mode: str, precision: str = "joint") -> str:
     name = "pair-" + mode + "-reference-v1" if mode in PAIR_INTERVENTION_MODES else "content-conditioned-reference-v2"
@@ -53,7 +64,7 @@ PRESETS = {
         'seed': 42
     },
     'experiment': {
-        'method': 'FlawPrint',
+        'method': PROJECT_NAME,
         'datasets': ['weibo', 'weibo21', 'finefake'],
         'hardware': dict(HARDWARE),
         'seeds': [42, 52, 3047, 3407],
@@ -115,7 +126,7 @@ PRESETS = {
             'auc'
         ],
         'neural_extension': {
-            'name': 'FlawPrint-CRA',
+            'name': PROJECT_NAME,
             'entry_point': 'deep.py',
             'config': 'builtin:neural',
             'frozen_encoders': ['bert', 'mae', 'clip'],
@@ -529,11 +540,13 @@ def configuration(value: str) -> dict:
         if name not in PRESETS:
             raise ValueError("Unknown built-in configuration: " + name)
         # Copy presets so callers cannot change later runs.
-        return copy.deepcopy(PRESETS[name])
-    from engine.storage import read_json
-    result = read_json(value)
+        result = copy.deepcopy(PRESETS[name])
+    else:
+        from engine.storage import read_json
+        result = read_json(value)
     if not isinstance(result, dict):
         raise ValueError("Configuration must be a JSON object")
+    normalize_project(result)
     return result
 
 def configuration_record(value: str) -> dict:

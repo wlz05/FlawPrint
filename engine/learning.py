@@ -24,7 +24,7 @@ from engine.data import audit_splits, SPLITS, SPLIT_ALIASES
 from engine.lineage import collect, ensure_disjoint, components
 from engine.metrics import binary
 from engine.neural import NeuralConfig, ResidualAttention, BIASED
-from engine.package import PAIR_INTERVENTION_MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS, relation_operator
+from engine.package import PROJECT_NAME, PAIR_INTERVENTION_MODES, PAIR_READOUT_MODES, REFERENCE_PRECISIONS, relation_operator
 from engine.profile import DomainProfile, ProfileConfig
 from engine.provenance import source_digest
 from engine.results import ATTENTION_DIAGNOSTICS, UNIT_ATTENTION_DIAGNOSTICS, EXCHANGE_RISKS
@@ -302,7 +302,7 @@ def scored(rows: list[dict], indices: list[int], risks: np.ndarray) -> list[dict
     risks = np.asarray(risks)
     if risks.shape != (len(indices),) or risks.dtype.kind not in "fiu" or not np.isfinite(risks).all():
         raise ValueError("Scoring requires one finite risk per selected sample")
-    return [dict(rows[index], fusion_risk=float(risk), prediction=int(risk >= 0), method="flawprint_residual_attention") for index, risk in zip(indices, risks)]
+    return [dict(rows[index], fusion_risk=float(risk), prediction=int(risk >= 0), method=PROJECT_NAME) for index, risk in zip(indices, risks)]
 
 def signature(archive: dict) -> dict:
     return {name: {"sha256": value.get("sha256"), "frozen": value.get("frozen")} for name, value in archive["provenance"].get("encoders", {}).items()}

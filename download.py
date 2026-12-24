@@ -10,7 +10,7 @@ import io
 import requests
 from pypdf import PdfReader
 from engine.storage import read_json, write_json, relative_path, digest
-from engine.package import configuration
+from engine.package import PROJECT_NAME, configuration
 
 def fetch(paper: dict, output: Path, timeout: float = 60.0) -> dict:
     target = output / relative_path(paper["file"])
@@ -21,7 +21,7 @@ def fetch(paper: dict, output: Path, timeout: float = 60.0) -> dict:
             failure = None
             for url in [paper["pdf"], *paper.get("fallback_pdf", [])]:
                 try:
-                    response = requests.get(url, timeout=timeout, headers={"User-Agent": "FlawPrintResearch/1.0"})
+                    response = requests.get(url, timeout=timeout, headers={"User-Agent": PROJECT_NAME})
                     response.raise_for_status()
                     content = response.content
                     record["download_url"] = url

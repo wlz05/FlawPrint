@@ -18,6 +18,7 @@ from engine.profile import DomainProfile, ProfileConfig
 from engine.baselines import Baseline, METHODS, needs_semantic
 from engine.conformal import Platt, SplitConformal, fuse, validate_partitions
 from engine.metrics import evaluate, group_bootstrap, quadrants, binary
+from engine.package import PROJECT_NAME
 from engine.provenance import source_digest
 from doctor import environment
 from engine.lineage import collect
@@ -138,9 +139,9 @@ def benchmark(bundle: dict, output: str, config: ProfileConfig, alpha: float = 0
             states[method]["selected_trace"] = str(bundle["names"][baseline.column])
     modes = {"copula_only": "copula", "sign_only": "sign", "physical_full": "physical"}
     if all("semantic_logit" in row for row in validation["rows"] + calibration["rows"] + test["rows"]):
-        modes["flawprint_fusion"] = "fusion"
+        modes[PROJECT_NAME] = "fusion"
     else:
-        skipped["flawprint_fusion"] = "No complete external semantic predictions were supplied"
+        skipped[PROJECT_NAME] = "No complete external semantic predictions were supplied"
     for name, mode in modes.items():
         start = time.perf_counter()
         first, second, third = [physical_rows(bundle, profiles, split, mode) for split in ("validation", "calibration", "test")]
@@ -152,7 +153,7 @@ def benchmark(bundle: dict, output: str, config: ProfileConfig, alpha: float = 0
             reduced = fit_profiles(bundle, config, columns)
             first, second, third = [physical_rows(bundle, reduced, split) for split in ("validation", "calibration", "test")]
             record(f"without_{family}", first, second, third, time.perf_counter() - start)
-            if family == "narrative" and "flawprint_fusion" in modes:
+            if family == "narrative" and PROJECT_NAME in modes:
                 start = time.perf_counter()
                 first, second, third = [physical_rows(bundle, reduced, split, "fusion") for split in ("validation", "calibration", "test")]
                 record("image_only_fusion", first, second, third, time.perf_counter() - start)
